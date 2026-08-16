@@ -1163,3 +1163,652 @@ Script outputs:
 - **Max iterations per loop:** 5 (increased from 3 to accommodate the review depth)
 - **Escalation:** If max iterations reached, orchestrator STOPS and reports to user with full context of unresolved items.
 - **Human override:** User can mark medium/low items as "accepted risk" to unblock.
+
+
+---
+
+## 14. Kiro CLI v3 Configuration Requirements
+
+> **Research date:** 2026-08-12  
+> **Binary version:** kiro-cli 2.18.0 (v2 default engine, v3 opt-in via `--v3` or `--agent-engine v3`)  
+> **Primary sources:** https://kiro.dev/docs/custom-agents/configuration-reference/, local CLI, aws-samples repos
+
+### 14a. Agent File Format
+
+**Format:** Markdown (.md) with YAML frontmatter. Body becomes the system prompt.
+
+```markdown
+---
+name: agent-name
+description: "Short description used for subagent selection matching"
+model: claude-sonnet-4
+tools:
+  - read
+  - write
+  - shell
+excludedTools: []
+toolsSettings:
+  crew:
+    availableAgents: []
+    trustedAgents: []
+permissions:
+  rules:
+    - capability: fs_write
+      match: ["src/**"]
+      effect: allow
+resources:
+  - skill://.kiro/skills/**/SKILL.md
+  - file://.kiro/steering/project-conventions.md
+includeMcpJson: false
+welcomeMessage: "Ready."
+---
+
+# System Prompt
+
+Full system prompt content goes here. Supports markdown formatting.
+```
+
+**File locations:**
+- Workspace (project-scoped): `.kiro/agents/<name>.md`
+- Global (user-scoped): `~/.kiro/agents/<name>.md`
+- Precedence: workspace wins on name collision (with warning)
+
+**Invocation:**
+```bash
+kiro-cli chat --agent <name> --v3
+kiro-cli chat --agent <name> --agent-engine v3
+```
+
+**Constraints:**
+- `kiro-cli agent validate` only works with JSON format (v2 engine)
+- Markdown format requires v3 engine to load correctly
+- Name derived from filename (minus `.md` extension) unless `name` field specified
+- All frontmatter fields are optional; minimal valid config is empty frontmatter + body
+
+### 14b. Complete Field Reference
+
+| Field | Type | Default | Engine | Description |
+|-------|------|---------|--------|-------------|
+| `name` | string | filename | v2+v3 | Agent identifier |
+| `description` | string | — | v2+v3 | **Critical for subagent selection** — orchestrator matches task to description |
+| `model` | string | `auto` | v2+v3 | Model assignment |
+| `tools` | string[] | `["*"]` | v2+v3 | Tool tags the agent can access |
+| `excludedTools` | string[] | `[]` | **v3 only** | Remove specific tools even when tags include them |
+| `toolsSettings` | object | `{}` | v2+v3 | Tool-specific configuration (crew, shell, write, web_fetch) |
+| `permissions` | object | `{}` | **v3 only** | Capability-based access control rules |
+| `resources` | string[] | `[]` | v2+v3 | `file://`, `skill://` URIs for context loading |
+| `mcpServers` | object | `{}` | v2+v3 | MCP server definitions |
+| `hooks` | object | `{}` | v2+v3 | Lifecycle hook commands |
+| `includeMcpJson` | boolean | `true` | v2+v3 | Auto-include workspace `.kiro/mcp.json` servers |
+| `includePowers` | boolean | `false` | **v3 only** | Include IDE-installed powers |
+| `welcomeMessage` | string | — | v2+v3 | Custom greeting on session start |
+| `keyboardShortcut` | string | — | v2+v3 | Quick-switch keyboard shortcut |
+
+### 14c. Tool Tags
+
+| Tag | Includes | Notes |
+|-----|----------|-------|
+| `read` | File reading, directory listing, search, grep, code intelligence | Safe for all agents |
+| `write` | File creation, modification, deletion | Restrict via permissions |
+| `shell` | Bash execution | Restrict via permissions |
+| `web` | web_fetch + web_search | For research agents |
+| `subagent` | Agent delegation/crew tool | Orchestrator only |
+| `knowledge` | Knowledge base indexing/search | For librarian + adversarial agents |
+| `todo_list` | Task tracking | For orchestrator |
+| `@mcp` | All MCP server tools | Wildcard for MCP |
+| `@<server>` | All tools from specific MCP server | Targeted MCP access |
+| `@<server>/<tool>` | Single MCP tool | Fine-grained MCP access |
+| `@builtin` | All built-in tools | Broad access |
+| `*` | Everything | No filtering at all |
+
+### 14d. Permissions Model (v3)
+
+```yaml
+permissions:
+  rules:
+    - capability: fs_write
+      match: ["src/**", "lib/**", "*.ts", "*.py"]
+      effect: allow
+    - capability: fs_write
+      match: ["*.env", "*.pem", "*.key"]
+      effect: deny
+    - capability: shell
+      match: ["npm *", "git *", "python *"]
+      effect: allow
+    - capability: shell
+      match: ["rm -rf *", "sudo *"]
+      effect: deny
+```
+
+**Capabilities:**
+
+| Capability | Scope |
+|-----------|-------|
+| `fs_read` | File reading |
+| `fs_write` | File writing/deletion |
+| `shell` | Shell command execution |
+| `web_fetch` | HTTP fetching |
+| `web_search` | Web searching |
+| `mcp` | MCP tool invocations |
+| `subagent` | Sub-agent spawning |
+
+**Rule fields:**
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `capability` | string | Yes | Which capability this rule governs |
+| `match` | string[] | Yes | Glob patterns to match against (paths, commands, URLs) |
+| `exclude` | string[] | No | Exemption patterns within the match set |
+| `effect` | string | Yes | `allow`, `ask`, or `deny` |
+
+**Effect priority:** `deny > ask > allow` (deny always wins regardless of scope)
+
+**Pattern matching:**
+- Filesystem: `*` (single component), `**` (recursive), `{a,b}` (alternatives), `[abc]` (character class)
+- Shell/web/MCP: `*` only (no `**`, `?`, or character classes)
+- Compound commands (`;`, `&&`, `||`, `|`) split and evaluated independently
+
+**⚠️ IMPORTANT:** The `permissions` field is v3-only. On v2 engine, it is silently ignored. Our access control strategy uses `tools` array as primary restriction (works on both engines) with `permissions` as defense-in-depth (v3 only).
+
+### 14e. Skills Configuration
+
+**SKILL.md format:**
+```markdown
+---
+name: dag-planner
+description: "Creates execution DAGs from approved specifications. Use when transitioning from design phase to wave execution planning."
+---
+
+## Instructions
+
+Step-by-step instructions for how the agent should use this skill.
+
+## Scripts
+
+Available scripts in `scripts/` directory:
+- `validate-dag.py` — Validates DAG structure and dependencies
+- `generate-dag.py` — Generates initial DAG from approved designs
+```
+
+**Frontmatter fields:**
+
+| Field | Required | Constraints |
+|-------|----------|-------------|
+| `name` | Yes | Lowercase, numbers, hyphens. Max 64 chars. Must match folder name |
+| `description` | Yes | Max 1024 chars. Determines when skill is loaded (Kiro matches against requests) |
+
+**Directory structure:**
+```
+.kiro/skills/<skill-name>/
+├── SKILL.md              # Required entry point
+├── scripts/              # Optional deterministic executables
+│   ├── operation-a.py
+│   └── operation-b.py
+└── references/           # Optional context documents
+    └── format-spec.md
+```
+
+**Loading mechanism:**
+1. **Startup:** Only `name` + `description` loaded (minimal context cost)
+2. **On-demand:** Full SKILL.md body loaded when agent determines relevance from description
+3. **Reference files:** Loaded only when SKILL.md instructions direct to them
+4. **Scripts:** NOT auto-executed — agent reads instructions and uses `shell` tool to invoke
+
+**Activation in custom agents (REQUIRED — no auto-loading):**
+```yaml
+resources:
+  - skill://.kiro/skills/**/SKILL.md
+```
+
+### 14f. Steering Files
+
+**Format:** Markdown files in `.kiro/steering/`. Optional YAML frontmatter.
+
+```markdown
+---
+inclusion: always
+---
+
+# Project Conventions
+
+Rules that apply to all agents working in this project.
+```
+
+**⚠️ CLI LIMITATION:** On Kiro CLI, inclusion modes (`fileMatch`, `manual`, `auto`) are NOT supported. ALL steering files load automatically regardless of frontmatter. The workaround is for each custom agent to explicitly reference only the steering files it needs via `resources:`.
+
+**Strategy for this project:**
+```yaml
+# Each agent config references only relevant steering:
+resources:
+  - file://.kiro/steering/project-conventions.md
+  - file://.kiro/steering/review-protocol.md     # adversarial agents only
+  - file://.kiro/steering/coding-standards.md    # coder + quality only
+```
+
+**Custom agents do NOT auto-inherit steering files.** Each agent must explicitly declare steering in `resources:` or global steering won't apply.
+
+### 14g. Subagent / Multi-Agent Delegation
+
+**Orchestrator configuration:**
+```yaml
+tools:
+  - read
+  - subagent
+  - todo_list
+toolsSettings:
+  crew:
+    availableAgents:
+      - librarian
+      - writer
+      - coder
+      - adversarial-reviewer
+      - adversarial-pe
+      - adversarial-architect
+      - quality
+    trustedAgents:
+      - librarian
+      - writer
+      - coder
+      - adversarial-reviewer
+      - adversarial-pe
+      - adversarial-architect
+      - quality
+```
+
+**DAG stage definition (from orchestrator's subagent tool):**
+```json
+{
+  "task": "Implement user authentication feature",
+  "mode": "blocking",
+  "stages": [
+    {
+      "name": "implement",
+      "role": "coder",
+      "prompt_template": "Implement the auth feature per design...",
+      "depends_on": []
+    },
+    {
+      "name": "test",
+      "role": "quality",
+      "prompt_template": "Write and run tests for the auth implementation...",
+      "depends_on": ["implement"]
+    },
+    {
+      "name": "review",
+      "role": "adversarial-pe",
+      "prompt_template": "Review the auth code for issues...",
+      "depends_on": ["test"],
+      "loop_to": {
+        "target": "implement",
+        "trigger": "NEEDS_CHANGES",
+        "max_iterations": 5
+      }
+    }
+  ]
+}
+```
+
+**Critical constraints:**
+- **No sub-subagents** — recursion prohibited (only orchestrator can spawn)
+- **Isolated context windows** — sub-agents don't share conversation history
+- **Shared filesystem** — all agents see the same workspace files
+- **Fail-fast** — failed stage cancels running siblings in same crew call
+- **Ephemeral sessions** — sub-agent sessions terminate on completion
+- **No trust inheritance** — each sub-agent uses its own tool permissions
+
+**Review loop mechanism:**
+| Field | Constraints |
+|-------|-------------|
+| `target` | Must reference an earlier stage name |
+| `trigger` | Exact text in output that triggers re-execution (min 4 chars) |
+| `max_iterations` | 1-10 (safety cap); we use 5 |
+
+### 14h. Model Configuration
+
+| Model ID | Use Case | Assigned To |
+|----------|----------|-------------|
+| `claude-opus-4.6` | Complex reasoning, planning, deep review | orchestrator, adversarial-pe, adversarial-architect |
+| `claude-sonnet-4` | Implementation, writing, standard review | writer, coder, adversarial-reviewer, quality |
+| `claude-haiku-4.5` | Fast retrieval, simple tasks | librarian |
+| `auto` | Server-side dynamic selection | — (fallback) |
+
+**Override methods:**
+- Agent config: `model` field (persistent)
+- CLI flag: `--model <MODEL>` (per-session)
+- Session command: `/model` (mid-session switch)
+- Per-stage in subagent: `"model": "..."` in stage definition
+
+### 14i. Per-Agent V3 Configuration Templates
+
+#### orchestrator.md
+```yaml
+---
+name: orchestrator
+description: "Central coordinator that decomposes tasks, delegates to specialized agents, tracks provenance, and manages the development lifecycle"
+model: claude-opus-4.6
+tools:
+  - read
+  - subagent
+  - todo_list
+toolsSettings:
+  crew:
+    availableAgents:
+      - librarian
+      - writer
+      - coder
+      - adversarial-reviewer
+      - adversarial-pe
+      - adversarial-architect
+      - quality
+    trustedAgents:
+      - librarian
+      - writer
+      - coder
+      - adversarial-reviewer
+      - adversarial-pe
+      - adversarial-architect
+      - quality
+permissions:
+  rules:
+    - capability: fs_write
+      effect: deny
+    - capability: shell
+      effect: deny
+    - capability: subagent
+      effect: allow
+    - capability: fs_read
+      effect: allow
+resources:
+  - skill://.kiro/skills/dag-planner/SKILL.md
+  - skill://.kiro/skills/provenance-builder/SKILL.md
+  - skill://.kiro/skills/wave-coordinator/SKILL.md
+  - file://.kiro/steering/provenance-rules.md
+  - file://.kiro/steering/dag-format.md
+  - file://.kiro/steering/project-conventions.md
+includeMcpJson: false
+welcomeMessage: "Orchestrator ready. Describe your project goal or say 'resume' to continue from last state."
+---
+```
+
+#### librarian.md
+```yaml
+---
+name: librarian
+description: "Knowledge retrieval specialist that searches, indexes, and curates information from the persistent knowledge base and web sources"
+model: claude-haiku-4.5
+tools:
+  - read
+  - web
+  - knowledge
+permissions:
+  rules:
+    - capability: fs_read
+      effect: allow
+    - capability: web_fetch
+      effect: allow
+    - capability: web_search
+      effect: allow
+    - capability: fs_write
+      match: ["~/workplace/shared/knowledge/**", "~/workplace/shared/lessons/**", ".state/**"]
+      effect: allow
+    - capability: fs_write
+      effect: deny
+    - capability: shell
+      effect: deny
+resources:
+  - skill://.kiro/skills/research-methodology/SKILL.md
+  - skill://.kiro/skills/source-evaluation/SKILL.md
+  - skill://.kiro/skills/knowledge-indexer/SKILL.md
+  - file://.kiro/steering/project-conventions.md
+includeMcpJson: false
+---
+```
+
+#### writer.md
+```yaml
+---
+name: writer
+description: "Technical writer that creates specifications, documentation, ADRs, READMEs, and prose artifacts with structured acceptance criteria"
+model: claude-sonnet-4
+tools:
+  - read
+  - write
+permissions:
+  rules:
+    - capability: fs_read
+      effect: allow
+    - capability: fs_write
+      match: ["docs/**", "specs/**", "adrs/**", "design/**", "*.md", "README*", "drafts/**", "deliverables/**", "~/workplace/shared/projects/**", "~/workplace/shared/knowledge/**", "~/workplace/shared/templates/**", "project.md"]
+      effect: allow
+    - capability: fs_write
+      match: ["src/**", "lib/**", "*.ts", "*.py", "*.js", "*.go", "*.rs", "*.tf", "tests/**"]
+      effect: deny
+    - capability: shell
+      effect: deny
+resources:
+  - skill://.kiro/skills/technical-writing/SKILL.md
+  - skill://.kiro/skills/adr-format/SKILL.md
+  - skill://.kiro/skills/rfc-format/SKILL.md
+  - skill://.kiro/skills/spec-format/SKILL.md
+  - file://.kiro/steering/spec-format.md
+  - file://.kiro/steering/project-conventions.md
+includeMcpJson: false
+---
+```
+
+#### coder.md
+```yaml
+---
+name: coder
+description: "Software engineer that implements features, creates designs, writes infrastructure code, and resolves review findings"
+model: claude-sonnet-4
+tools:
+  - read
+  - write
+  - shell
+permissions:
+  rules:
+    - capability: fs_read
+      effect: allow
+    - capability: fs_write
+      match: ["src/**", "lib/**", "pkg/**", "cmd/**", "internal/**", "infra/**", "*.ts", "*.py", "*.js", "*.go", "*.rs", "*.java", "*.tf", "*.tfvars", "*.yaml", "*.yml", "package.json", "tsconfig.json", "Cargo.toml", "go.mod", "pyproject.toml", "Makefile", "Dockerfile*", ".github/**", "design/**", ".state/dag.json", ".state/iterations/**"]
+      effect: allow
+    - capability: fs_write
+      match: ["~/workplace/shared/**"]
+      effect: deny
+    - capability: shell
+      match: ["npm *", "yarn *", "pnpm *", "pip *", "cargo *", "go *", "make *", "docker *", "git *", "python *", "node *", "npx *", "pytest *", "jest *", "terraform *", "cdk *", "sam *"]
+      effect: allow
+    - capability: shell
+      match: ["rm -rf *", "sudo *"]
+      effect: deny
+resources:
+  - skill://.kiro/skills/coding-standards/SKILL.md
+  - skill://.kiro/skills/design-patterns/SKILL.md
+  - skill://.kiro/skills/error-handling/SKILL.md
+  - skill://.kiro/skills/design-format/SKILL.md
+  - file://.kiro/steering/coding-standards.md
+  - file://.kiro/steering/project-conventions.md
+includeMcpJson: false
+---
+```
+
+#### adversarial-reviewer.md
+```yaml
+---
+name: adversarial-reviewer
+description: "Adversarial critic that reviews documents, specifications, and research for logical gaps, unsupported claims, missing acceptance criteria, and completeness issues"
+model: claude-sonnet-4
+tools:
+  - read
+permissions:
+  rules:
+    - capability: fs_read
+      effect: allow
+    - capability: fs_write
+      match: ["docs/reviews/**", ".state/**", "~/workplace/shared/knowledge/**", "~/workplace/shared/lessons/**"]
+      effect: allow
+    - capability: fs_write
+      effect: deny
+    - capability: shell
+      effect: deny
+resources:
+  - skill://.kiro/skills/critique-framework/SKILL.md
+  - skill://.kiro/skills/logical-fallacies/SKILL.md
+  - skill://.kiro/skills/completeness-checklist/SKILL.md
+  - skill://.kiro/skills/severity-classification/SKILL.md
+  - file://.kiro/steering/review-protocol.md
+  - file://.kiro/steering/project-conventions.md
+includeMcpJson: false
+---
+```
+
+#### adversarial-pe.md
+```yaml
+---
+name: adversarial-pe
+description: "Adversarial principal engineer that reviews code for bugs, security vulnerabilities, performance antipatterns, coupling issues, and design violations"
+model: claude-opus-4.6
+tools:
+  - read
+permissions:
+  rules:
+    - capability: fs_read
+      effect: allow
+    - capability: fs_write
+      match: ["docs/reviews/**", ".state/**", "~/workplace/shared/knowledge/**", "~/workplace/shared/lessons/**"]
+      effect: allow
+    - capability: fs_write
+      effect: deny
+    - capability: shell
+      match: ["git log *", "git diff *", "git blame *"]
+      effect: allow
+    - capability: shell
+      effect: deny
+resources:
+  - skill://.kiro/skills/code-smells/SKILL.md
+  - skill://.kiro/skills/security-patterns/SKILL.md
+  - skill://.kiro/skills/performance-antipatterns/SKILL.md
+  - skill://.kiro/skills/severity-classification/SKILL.md
+  - file://.kiro/steering/review-protocol.md
+  - file://.kiro/steering/coding-standards.md
+  - file://.kiro/steering/project-conventions.md
+includeMcpJson: false
+---
+```
+
+#### adversarial-architect.md
+```yaml
+---
+name: adversarial-architect
+description: "Adversarial principal architect that reviews system designs, infrastructure code, service boundaries, blast radius, cost implications, and security posture"
+model: claude-opus-4.6
+tools:
+  - read
+  - web
+permissions:
+  rules:
+    - capability: fs_read
+      effect: allow
+    - capability: fs_write
+      match: ["docs/reviews/**", ".state/**", "~/workplace/shared/knowledge/**", "~/workplace/shared/lessons/**"]
+      effect: allow
+    - capability: fs_write
+      effect: deny
+    - capability: shell
+      match: ["terraform plan*", "terraform validate*", "cdk diff*", "cdk synth*", "git log *", "git diff *"]
+      effect: allow
+    - capability: shell
+      match: ["terraform apply*", "cdk deploy*", "rm *", "sudo *"]
+      effect: deny
+    - capability: web_fetch
+      effect: allow
+    - capability: web_search
+      effect: allow
+resources:
+  - skill://.kiro/skills/well-architected/SKILL.md
+  - skill://.kiro/skills/threat-modeling/SKILL.md
+  - skill://.kiro/skills/cost-optimization/SKILL.md
+  - skill://.kiro/skills/blast-radius-analysis/SKILL.md
+  - skill://.kiro/skills/severity-classification/SKILL.md
+  - file://.kiro/steering/review-protocol.md
+  - file://.kiro/steering/project-conventions.md
+includeMcpJson: false
+---
+```
+
+#### quality.md
+```yaml
+---
+name: quality
+description: "Quality engineer that writes tests, runs validation suites, measures coverage of critical paths, and prunes low-priority tests"
+model: claude-sonnet-4
+tools:
+  - read
+  - write
+  - shell
+permissions:
+  rules:
+    - capability: fs_read
+      effect: allow
+    - capability: fs_write
+      match: ["tests/**", "test/**", "**/*.test.*", "**/*.spec.*", "**/*_test.*", "coverage/**", ".github/workflows/test*"]
+      effect: allow
+    - capability: fs_write
+      match: ["src/**"]
+      effect: deny
+    - capability: shell
+      match: ["npm test*", "npm run test*", "jest *", "pytest *", "cargo test*", "go test*", "make test*", "python -m pytest*"]
+      effect: allow
+    - capability: shell
+      match: ["rm -rf *", "sudo *"]
+      effect: deny
+resources:
+  - skill://.kiro/skills/testing-strategy/SKILL.md
+  - skill://.kiro/skills/coverage-goals/SKILL.md
+  - skill://.kiro/skills/test-patterns/SKILL.md
+  - skill://.kiro/skills/test-pruning/SKILL.md
+  - file://.kiro/steering/coding-standards.md
+  - file://.kiro/steering/project-conventions.md
+includeMcpJson: false
+---
+```
+
+### 14j. Access Control Strategy (Dual-Layer)
+
+Since `permissions` only works on v3 and may be silently ignored on v2, we use a dual-layer strategy:
+
+| Layer | Mechanism | Engine Support | Purpose |
+|-------|-----------|----------------|---------|
+| **Primary** | `tools` array | v2 + v3 | Controls tool visibility — agent literally cannot see tools not in its tags |
+| **Secondary** | `permissions.rules` | v3 only | Fine-grained path/command restrictions within allowed tools |
+
+**Example:** Adversarial agents have `tools: ["read"]` only. Even if `permissions` is ignored, they physically cannot invoke write or shell tools. The permissions layer adds path-level granularity for agents that DO have write/shell access (coder, quality, writer).
+
+### 14k. Known Risks and Mitigations
+
+| Risk | Impact | Mitigation |
+|------|--------|------------|
+| `permissions` field ignored on v2 engine | Adversarial agents with `write` in tools could modify anything | Don't give adversarial agents `write` in `tools` array — use `read` only |
+| Markdown format not validated by binary | Syntax errors in frontmatter silently break agent | Test each agent with `--v3` immediately after creation |
+| `excludedTools` v3-only | Can't selectively remove tools from broad tags on v2 | Use explicit tool lists instead of `*` or `@builtin` |
+| Steering files always load on CLI | Context window bloat if too many steering files exist | Each agent explicitly references only its needed steering via `resources` |
+| No sub-subagents | Review loops can't be nested (e.g., architect can't spawn PE) | All delegation flows through orchestrator |
+| Subagent turn limit undocumented | Complex tasks may hit hidden ceiling | Keep individual sub-agent tasks focused and bounded |
+| `allowedTools` may not work on v3/KAS | Auto-approval patterns may be engine-specific | Don't depend on `allowedTools`; use `trustedAgents` for auto-approval |
+
+### 14l. V3 Migration Notes
+
+**From existing orchestrator.md (created in earlier session):**
+- ❌ `skills` as top-level array → ✅ Move to `resources` with `skill://` prefix
+- ❌ `permissions` as flat array → ✅ Use `permissions: { rules: [...] }` format
+- ❌ `toolsSettings.crew` → ✅ Use `toolsSettings.subagent`
+
+**Running on v3:**
+```bash
+# Required flag until v3 becomes default
+kiro-cli chat --agent orchestrator --v3
+
+# With effort level for complex planning
+kiro-cli chat --agent orchestrator --v3 --effort high
+```

@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""Generate wave initiation file from DAG and lessons learned.
+
+Creates .state/waves/<n>/initiation.md with context for wave execution.
+"""
+
+import argparse
+import json
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+
+def load_dag(project_root: Path) -> dict:
+    """Load the DAG file."""
+    dag_file = project_root / ".state" / "dag.json"
+    if not dag_file.exists():
+        return {}
+    with open(dag_file) as f:
+        return json.load(f)
+
+
+def load_lessons(project_root: Path) -> str:
+    """Load lessons learned content."""
+    lessons_file = project_root / ".state" / "lessons-learned.md"
+    if lessons_file.exists():
+        return lessons_file.read_text().strip()
+    return "No lessons from prior waves."
+
+
+def get_prior_wave_lessons(project_root: Path, wave_num: int) -> str:
+    """Get lessons specific to prior waves."""
+    lessons = []
+    for i in range(1, wave_num):
+        review_log = project_root / ".state" / "waves" / str(i) / "review-log.jsonl"
+        if review_log.exists():
+            with open(review_log) as f:
+                findings = [json.loads(line) for line in f if line.strip()]
+            critical_high = [f for f in findings if f.get("severity") in ("critical", "high")]
+            if critical_high:
+                lessons.append(f"### Wave {i} Critical/High Findings")
+                for finding in critical_high:
+                    lessons.append(
+                        f"- [{finding['severity']}] {finding['finding']} "
+                        f"(agent: {finding['agent']}, status: {finding.get('status', 'unknown')})"
+                    )
+    return "\n".join(lessons) if lessons else "No critical/high findings from prior waves."
+
+
+def generate_initiation(project_root: Path, wave_num: int) -> str:
+    """Generate the initiation markdown content."""
+    dag = load_dag(project_root)
+    now = datetime.now(timezone.utc).isoformat()
+    
+    # Find wave in DAG
+    wave_data = None
+    for wave in dag.get("waves", []):
+        if wave["id"] == f"wave-{wave_num}":
+            wave_data = wave
+            break
+    
+    if not wave_data:
+        return f"Error: wave-{wave_num} not found in DAG"
+    
+    designs = wave_data.get("designs", [])
+    depends_on = wave_data.get("depends_on", [])
+    
+    # Build acceptance criteria list from designs
+    ac_refs = []
+    design_dir = project_root / "design"
+    for design_id in designs:
+        design_file = design_dir / f"{design_id}.md"
+        if design_file.exists():
+            ac_refs.append(f"- {design_id}: see `design/{design_id}.md`")
+        else:
+            ac_refs.append(f"- {design_id}: (design file not found)")
+    
+    # Get lessons from prior waves
+    prior_lessons = get_prior_wave_lessons(project_root, wave_num)
+    global_lessons = load_lessons(project_root)
+    
+    content = f"""---
+wave: {wave_num}
+status: pending
+designs: [{', '.join(designs)}]
+depends_on: [{', '.join(depends_on)}]
+created_at: {now}
+---
+
+## Inputs
+
+### Approved Designs
+{chr(10).join(ac_refs)}
+
+### Dependencies from Prior Waves
+{"- " + chr(10).join("- " + d for d in depends_on) if depends_on else "None — this wave has no dependencies."}
+
+### Lessons from Prior Waves
+{prior_lessons}
+
+### Global Lessons
+{global_lessons}
+
+## Agent Assignments
+
+- **coder:** Implement designs listed above
+- **quality:** Write tests for critical/high AC paths, validate coverage, prune low-priority tests
+- **adversarial-pe:** Review code for bugs, security, performance, design violations
+- **adversarial-architect:** Review IaC/infra changes for blast radius, cost, security posture
+
+## Exit Criteria
+
+- All acceptance criteria from the listed designs are passing
+- No critical/high review items open
+- Test coverage meets threshold for critical/high paths
+- State files updated (status.json, review-log.jsonl, changelist.md)
+- Lessons documented in .state/lessons-learned.md
+"""
+    return content
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Generate wave initiation file")
+    parser.add_argument("--wave", type=int, required=True, help="Wave number")
+    parser.add_argument(
+        "--project-root", type=Path, required=True, help="Project root directory"
+    )
+    parser.add_argument(
+        "--dry-run", action="store_true",
+        help="Print to stdout without writing"
+    )
+
+    args = parser.parse_args()
+
+    content = generate_initiation(args.project_root, args.wave)
+    
+    if content.startswith("Error:"):
+        print(json.dumps({"success": False, "error": content}))
+        sys.exit(1)
+    
+    if args.dry_run:
+        print(content)
+    else:
+        out_path = args.project_root / ".state" / "waves" / str(args.wave) / "initiation.md"
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(content)
+        print(json.dumps({
+            "success": True,
+            "output": str(out_path),
+            "wave": args.wave,
+        }))
+    
+    sys.exit(0)
+
+
+if __name__ == "__main__":
+    main()

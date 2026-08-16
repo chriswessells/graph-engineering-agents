@@ -10,14 +10,14 @@ This project defines an 8-agent architecture where a central orchestrator delega
 
 | Agent | Role | Model |
 |-------|------|-------|
-| **Orchestrator** | Task decomposition, delegation, provenance tracking | opus-4.6 (auto) |
-| **Librarian** | Knowledge retrieval, indexing, research | haiku |
-| **Writer** | Specs, docs, ADRs, READMEs | sonnet |
-| **Coder** | Implementation, design authoring | sonnet |
-| **Adversarial Reviewer** | Document/research quality critique | sonnet |
-| **Adversarial PE** | Code quality, bugs, pattern critique | opus-4.6 (auto) |
-| **Adversarial Architect** | System design, IaC, cost, security critique | opus-4.6 (auto) |
-| **Quality** | Test writing, coverage validation, test pruning | sonnet |
+| **Orchestrator** | Task decomposition, delegation, provenance tracking | opus-4.6 |
+| **Librarian** | Knowledge retrieval, indexing, research | haiku-4.5 |
+| **Writer** | Specs, docs, ADRs, READMEs | sonnet-4 |
+| **Coder** | Implementation, design authoring | sonnet-4 |
+| **Adversarial Reviewer** | Document/research quality critique | sonnet-4 |
+| **Adversarial PE** | Code quality, bugs, pattern critique | opus-4.6 |
+| **Adversarial Architect** | System design, IaC, cost, security critique | opus-4.6 |
+| **Quality** | Test writing, coverage validation, test pruning | sonnet-4 |
 
 ## Operating Modes
 
@@ -53,39 +53,129 @@ For research, writing, and ideation work in `~/workplace/shared/`:
 
 ```
 graph-engineering-agents/
-├── README.md
-└── spec/
-    ├── agent-graph-plan.md      # Complete architecture (13 sections)
-    └── session-context.md       # Session state and decisions log
+├── agents/                    # Agent .md files (8 agents)
+│   ├── orchestrator.md
+│   ├── librarian.md
+│   ├── writer.md
+│   ├── coder.md
+│   ├── adversarial-reviewer.md
+│   ├── adversarial-pe.md
+│   ├── adversarial-architect.md
+│   └── quality.md
+├── skills/                    # Skills with SKILL.md + scripts/ (10 skills)
+│   ├── coding-standards/
+│   ├── critique-framework/
+│   ├── dag-planner/
+│   ├── design-format/
+│   ├── provenance-builder/
+│   ├── severity-classification/
+│   ├── spec-format/
+│   ├── state-update/
+│   ├── testing-strategy/
+│   └── wave-coordinator/
+├── steering/                  # Steering files (6 files)
+│   ├── coding-standards.md
+│   ├── dag-format.md
+│   ├── project-conventions.md
+│   ├── provenance-rules.md
+│   ├── review-protocol.md
+│   └── spec-format.md
+├── scripts/                   # Install and utility scripts
+│   └── install.sh
+├── tests/                     # Pytest test suite
+├── spec/                      # Architecture documentation
+│   ├── agent-graph-plan.md
+│   └── session-context.md
+├── Makefile
+├── pyproject.toml
+└── README.md
 ```
 
-## Implementation Status
+## Installation
 
-- [x] Architecture plan (13 sections, fully detailed)
-- [x] Orchestrator agent file (`~/.kiro/agents/orchestrator.md`)
-- [ ] Remaining 7 agent `.md` files
-- [ ] ~30 skill `SKILL.md` files
-- [ ] ~15 deterministic Python scripts (state mutations, provenance validation)
-- [ ] 2 global steering files
-- [ ] `~/workplace/shared/` directory structure
-- [ ] End-to-end validation
+```bash
+# Clone the repository
+git clone https://github.com/chriswessells/graph-engineering-agents.git
+cd graph-engineering-agents
+
+# Preview what will be installed
+make install-dry-run
+
+# Install to ~/.kiro/ (refuses to overwrite existing files)
+make install
+
+# Install with backup of existing files
+make install-backup
+
+# Force overwrite existing files
+make install-force
+```
+
+The install script copies:
+- `agents/*.md` → `~/.kiro/agents/`
+- `skills/*/` → `~/.kiro/skills/`
+- `steering/*.md` → `~/.kiro/steering/`
+
+## Known Limitations
+
+**Sub-agent tool provisioning is not yet supported by the platform.** ([kirodotdev/Kiro#10874](https://github.com/kirodotdev/Kiro/issues/10874) — Subagents don't load custom agent tool configurations)
+
+As of kiro-cli 2.18.0 (and the equivalent IDE version), the `toolsSettings.subagent` configuration validates which agent names can be dispatched but does **not** resolve those names to their `.json` config files for tool provisioning. Sub-agents always receive a fixed default read-only tool set (`file_search`, `grep_search`, `list_directory`, `read_file`, `kiro_powers`, `subagent_response`) regardless of what their agent config declares.
+
+This means the orchestrator's multi-agent delegation workflow — where the coder gets `shell` access, the writer gets `write` access, etc. — **will not function as designed until the platform releases custom agent resolution for sub-agent dispatch**.
+
+**What works today:**
+- Running any agent directly (`kiro-cli chat --agent coder`) — the agent gets its declared tools
+- The v2 default agent's built-in sub-agent mechanism (uses the default tool set for everything)
+- Agent configs are correctly authored and validated
+
+**What doesn't work:**
+- Orchestrator dispatching a sub-agent that inherits its own config's tool permissions
+- Sub-agents having `shell`, `write`, or any tool beyond the default read-only set
+
+The agent configurations in this repo are forward-compatible — once the platform supports custom agent resolution in sub-agent dispatch, the system will work as designed without config changes.
 
 ## Usage
 
 ```bash
 # Start with the orchestrator (full delegation)
-kiro-cli chat --agent orchestrator
+kiro-cli chat --agent orchestrator --v3
 
 # Or invoke a single agent directly
-kiro-cli chat --agent coder
-kiro-cli chat --agent adversarial-architect
+kiro-cli chat --agent coder --v3
+kiro-cli chat --agent adversarial-architect --v3
 ```
+
+## Testing
+
+```bash
+# Run the full test suite
+make test
+
+# Run specific test files
+python3 -m pytest tests/test_validate_dag.py -v
+python3 -m pytest tests/test_agent_frontmatter.py -v
+```
+
+## Implementation Status
+
+- [x] Architecture plan (14 sections, fully detailed)
+- [x] 8 agent `.md` files with lean prompts and v3 configuration
+- [x] 10 skill `SKILL.md` files (Phase 1 set)
+- [x] 11 deterministic Python scripts (state mutations, provenance, DAG, scaffolding)
+- [x] 6 steering files (language-agnostic conventions)
+- [x] Install script with --dry-run, --backup, --force
+- [x] Pytest test suite (117 tests passing)
+- [ ] End-to-end validation with live Kiro CLI v3
+- [ ] Remaining ~20 skills (Phase 2: advanced patterns, optimization)
+- [ ] `~/workplace/shared/` directory structure and templates
+- [ ] Non-technical workflow mode validation
 
 ## Requirements
 
-- [Kiro CLI](https://github.com/aws/kiro-cli) v2.17.0+
-- Python 3.14+
-- Git 2.53+
+- [Kiro CLI](https://github.com/aws/kiro-cli) v2.18.0+ with `--v3` flag
+- Python 3.12+
+- Git 2.40+
 
 ## License
 

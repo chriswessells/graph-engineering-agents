@@ -1,0 +1,77 @@
+---
+name: state-update
+description: "Deterministic state file updates for DAG progress, wave status, and review logs. Use when updating .state/ files during wave execution to ensure consistency and valid transitions."
+---
+
+# State Update Operations
+
+All state mutations in `.state/` MUST use these scripts for consistency. Never edit state files manually.
+
+## When to Use
+
+- When a wave changes status (pending → active → complete)
+- When recording a review finding
+- When a wave is blocked or escalated
+- When resuming a blocked/escalated wave
+
+## Scripts
+
+### Update Wave Status
+
+Transitions wave status with validation:
+
+```bash
+python3 ~/.kiro/skills/state-update/scripts/update-wave-status.py \
+  --wave <n> \
+  --status <pending|active|complete|blocked|escalated> \
+  --project-root <path> \
+  [--designs "design-a,design-b"] \
+  [--blocker "description"]
+```
+
+**Valid transitions:**
+- `pending → active` (wave execution begins)
+- `active → complete` (all ACs satisfied, reviews approved)
+- `active → blocked` (requires `--blocker`)
+- `active → escalated` (max iterations reached)
+- `blocked → active` (blocker resolved)
+- `escalated → active` (human provides guidance)
+- `escalated → complete` (human accepts risk)
+
+**Invalid transitions are rejected with exit code 1.**
+
+**Output:** JSON with `success`, `wave`, `previous_status`, `new_status`, `timestamp`.
+
+### Append Review Log
+
+Records a review finding:
+
+```bash
+python3 ~/.kiro/skills/state-update/scripts/append-review-log.py \
+  --wave <n> \
+  --agent <adversarial-reviewer|adversarial-pe|adversarial-architect|quality> \
+  --severity <critical|high|medium|low> \
+  --finding "description" \
+  --project-root <path> \
+  [--status <open|resolved|accepted_risk|wont_fix>] \
+  [--location "file:line"] \
+  [--category "security"] \
+  [--recommendation "how to fix"] \
+  [--iteration <n>]
+```
+
+**Behavior:**
+- Appends a JSON line to `.state/waves/<n>/review-log.jsonl`
+- Never overwrites existing entries (append-only)
+- Creates the wave directory if it doesn't exist
+- Validates required fields
+
+**Output:** JSON with `success`, `wave`, `agent`, `severity`, `log_file`, `timestamp`.
+
+## Rules
+
+1. Always use these scripts — never write to `.state/` directly
+2. State transitions are one-directional (no backwards movement)
+3. Review logs are append-only
+4. `--designs` is only used when creating a new wave for the first time
+5. `--blocker` should always be provided when transitioning to `blocked`

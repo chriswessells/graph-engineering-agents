@@ -1,0 +1,117 @@
+# Provenance Rules
+
+Requirements for machine-verifiable evidence chains proving acceptance criteria are satisfied.
+
+---
+
+## Core Principle
+
+Every acceptance criterion must trace through a complete chain:
+
+```
+Acceptance Criteria (in spec)
+  → Mapped to component (in design)
+    → Implemented in code (file + function/class)
+      → Tested (test file + test name + pass result)
+        → Reviewed and approved (review file + verdict)
+```
+
+If any link in the chain is missing, the AC is NOT satisfied.
+
+---
+
+## provenance.json Schema
+
+Location: `.state/provenance.json`
+
+```json
+{
+  "project": "<project-name>",
+  "completed_at": "<ISO-8601 UTC or null if incomplete>",
+  "acceptance_criteria": [
+    {
+      "id": "<spec-id>/AC-<n>",
+      "spec": "<path to spec file>",
+      "design": "<path to design file>",
+      "implementation": {
+        "wave": "<wave-id>",
+        "files": ["<paths to source files>"],
+        "commit": "<git commit SHA or null>"
+      },
+      "tests": {
+        "files": ["<paths to test files>"],
+        "result": "pass | fail | pending",
+        "coverage": "<percentage or null>"
+      },
+      "reviews": {
+        "pe_approved": "<path to PE review file or null>",
+        "arch_approved": "<path to architect review file or null>"
+      },
+      "status": "satisfied | unsatisfied | partial"
+    }
+  ],
+  "total_waves": "<integer>",
+  "total_review_iterations": "<integer>",
+  "lessons_indexed": true | false,
+  "knowledge_updated": true | false
+}
+```
+
+---
+
+## What Counts as Evidence
+
+| Claim | Required Evidence |
+|-------|-------------------|
+| Spec is complete | File exists in `specs/`, has acceptance criteria, adversarial-reviewer returned APPROVED |
+| Design is complete | File exists in `design/`, every AC maps to a component, adversarial-pe + architect returned APPROVED |
+| Code is done | Implementation files exist in `src/` or `infra/`, referenced in changelist |
+| Tests are sufficient | Test files exist, test-results.json shows pass, coverage report shows critical/high paths covered |
+| Review is approved | Review file exists in `docs/reviews/` with APPROVED verdict and no open critical/high findings |
+| Wave is complete | All above + `.state/waves/<n>/status.json` shows `complete` |
+| Project is complete | All waves complete + provenance.json validates with no gaps |
+
+---
+
+## Validation Rules
+
+The `validate-provenance.py` script checks:
+
+1. **Completeness** — Every AC in every approved spec appears in provenance.json
+2. **Spec reference** — The referenced spec file exists and contains the AC
+3. **Design reference** — The referenced design file exists and maps the AC to a component
+4. **Implementation reference** — At least one source file exists for each AC
+5. **Test reference** — At least one test file exists, result is "pass"
+6. **Review reference** — At least one review file exists with APPROVED verdict
+7. **No orphans** — No provenance entries reference non-existent files
+
+---
+
+## Building Provenance
+
+The `build-provenance.py` script assembles provenance by:
+
+1. Scanning `specs/` for all approved specs and extracting ACs
+2. Scanning `design/` for AC-to-component mappings
+3. Scanning `src/` and `infra/` for implementation files referenced in changelists
+4. Scanning `tests/` for test files and `.state/waves/<n>/test-results.json` for results
+5. Scanning `docs/reviews/` for approval verdicts
+6. Assembling the chain and marking each AC as satisfied/unsatisfied/partial
+
+---
+
+## Partial Provenance
+
+During wave execution, provenance is partial. The status field reflects:
+
+- **satisfied** — Full chain exists and validates
+- **partial** — Some links present but chain incomplete (e.g., implemented but not yet tested)
+- **unsatisfied** — AC defined in spec but no subsequent evidence exists
+
+The orchestrator runs provenance validation at wave completion. Only when ALL ACs are "satisfied" is the project considered complete.
+
+---
+
+## Provenance Immutability
+
+Once provenance.json is built for a completed wave, that wave's entries are immutable. Subsequent waves may add new AC entries but never modify completed ones. If a regression is found, it creates a new finding in the next wave's review log, not a modification to provenance.
