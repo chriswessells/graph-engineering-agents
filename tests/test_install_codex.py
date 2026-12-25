@@ -3,6 +3,8 @@
 import subprocess
 import sys
 import tomllib
+from pathlib import Path
+from runpy import run_path
 
 
 def install(repo_root, target, *options):
@@ -52,6 +54,26 @@ def test_install_codex_bundle(repo_root, tmp_path):
     repeat = install(repo_root, target)
     assert repeat.returncode == 0, repeat.stderr
     assert "already installed" in repeat.stdout
+
+
+def test_global_install_codex_bundle(repo_root, tmp_path, monkeypatch, capsys):
+    script = repo_root / "scripts/install-codex.py"
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    monkeypatch.setattr(sys, "argv", [str(script), "--global", "--dry-run"])
+
+    run_path(str(script), run_name="__main__")
+
+    assert "Would add .codex/agents/coder.toml" in capsys.readouterr().out
+    assert not list(tmp_path.iterdir())
+
+    monkeypatch.setattr(sys, "argv", [str(script), "--global"])
+    run_path(str(script), run_name="__main__")
+
+    assert (tmp_path / ".codex/agents/coder.toml").is_file()
+    skills = tmp_path / ".agents/skills"
+    assert (skills / "graph-orchestrator/SKILL.md").is_file()
+    assert (skills / "spec-format/scripts/validate-spec.py").is_file()
+    assert not (tmp_path / ".codex/config.toml").exists()
 
 
 def test_install_stops_before_copying_on_conflict(repo_root, tmp_path):

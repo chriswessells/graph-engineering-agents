@@ -19,10 +19,18 @@ python3 scripts/install-codex.py /path/to/target-project --dry-run
 python3 scripts/install-codex.py /path/to/target-project
 ```
 
-The installer copies project-local roles, skills, scripts, and steering
-references. It skips identical files and stops before copying if any installed
-path conflicts. The target project can use its own `AGENTS.md` and Codex
-settings.
+To make the workflow available across your local Codex projects, install it
+once for your user account:
+
+```bash
+python3 scripts/install-codex.py --global --dry-run
+python3 scripts/install-codex.py --global
+```
+
+Global mode copies roles to `~/.codex/agents/` and skills, scripts, and steering
+references to `~/.agents/skills/`. Open a fresh Codex session in the project
+where you want to use `$graph-orchestrator`. Both install modes skip identical
+files and stop before copying if any destination conflicts.
 
 Try a delegation smoke test:
 

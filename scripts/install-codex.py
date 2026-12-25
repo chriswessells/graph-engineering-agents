@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install the Codex roles and skills into an existing project directory."""
+"""Install the Codex roles and skills for one project or for your user account."""
 
 import argparse
 import os
@@ -19,12 +19,17 @@ def asset_paths(repo_root: Path) -> list[Path]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("target", type=Path, help="Existing target project directory")
+    scope = parser.add_mutually_exclusive_group(required=True)
+    scope.add_argument("target", nargs="?", type=Path, help="Existing target project directory")
+    scope.add_argument(
+        "--global", dest="user_install", action="store_true",
+        help="Install agents in ~/.codex/agents and skills in ~/.agents/skills",
+    )
     parser.add_argument("--dry-run", action="store_true", help="Preview without writing")
     args = parser.parse_args()
 
     repo_root = Path(__file__).resolve().parent.parent
-    target = args.target.expanduser().resolve()
+    target = Path.home() if args.user_install else args.target.expanduser().resolve()
     if not target.is_dir():
         parser.error(f"target directory does not exist: {target}")
     if target == repo_root:

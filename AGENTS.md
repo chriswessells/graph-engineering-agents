@@ -11,7 +11,8 @@ scripts under `.agents/skills/` and the steering references bundled with
 `graph-orchestrator`. Subagents inherit the primary session's permissions.
 
 Run `python3 scripts/install-codex.py <target-project> --dry-run` to preview
-installing into another project. Remove `--dry-run` to install.
+installing into another project, or `python3 scripts/install-codex.py --global --dry-run`
+to preview a user-wide install. Remove `--dry-run` to install.
 
 ## Project Structure
 
