@@ -16,12 +16,15 @@ Manages the lifecycle of execution waves within the DAG.
 
 ## Scripts
 
+Set `SKILL_DIR` to the directory containing this `SKILL.md` before running
+these commands. Run them from the target project root.
+
 ### Generate Wave Initiation
 
 Creates the initiation file that starts a wave:
 
 ```bash
-python3 ~/.kiro/skills/wave-coordinator/scripts/generate-wave-initiation.py \
+python3 "$SKILL_DIR/scripts/generate-wave-initiation.py" \
   --wave <n> \
   --project-root <path> \
   [--dry-run]

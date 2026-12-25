@@ -16,12 +16,15 @@ Creates parallel execution plans (DAGs) from approved designs and validates them
 
 ## Scripts
 
+Set `SKILL_DIR` to the directory containing this `SKILL.md` before running
+these commands. Run them from the target project root.
+
 ### Generate DAG
 
 Creates a new DAG from approved designs in `design/`:
 
 ```bash
-python3 ~/.kiro/skills/dag-planner/scripts/generate-dag.py \
+python3 "$SKILL_DIR/scripts/generate-dag.py" \
   --project-root <path> \
   [--output <path>] \
   [--dry-run]
@@ -41,7 +44,7 @@ python3 ~/.kiro/skills/dag-planner/scripts/generate-dag.py \
 Validates an existing DAG for structural correctness:
 
 ```bash
-python3 ~/.kiro/skills/dag-planner/scripts/validate-dag.py \
+python3 "$SKILL_DIR/scripts/validate-dag.py" \
   --project-root <path> \
   [--dag-file <path>]
 ```

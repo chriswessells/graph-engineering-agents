@@ -15,12 +15,15 @@ Tools for creating and validating specification files.
 
 ## Scripts
 
+Set `SKILL_DIR` to the directory containing this `SKILL.md` before running
+these commands. Run them from the target project root.
+
 ### Scaffold Spec
 
 Creates a new spec file with correct structure:
 
 ```bash
-python3 ~/.kiro/skills/spec-format/scripts/scaffold-spec.py \
+python3 "$SKILL_DIR/scripts/scaffold-spec.py" \
   --id <spec-id> \
   --title "<title>" \
   --output-dir <path>
@@ -40,7 +43,7 @@ python3 ~/.kiro/skills/spec-format/scripts/scaffold-spec.py \
 Checks a spec for structural completeness:
 
 ```bash
-python3 ~/.kiro/skills/spec-format/scripts/validate-spec.py <spec-file>
+python3 "$SKILL_DIR/scripts/validate-spec.py" <spec-file>
 ```
 
 **Checks performed:**

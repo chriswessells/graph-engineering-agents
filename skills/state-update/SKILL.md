@@ -16,12 +16,15 @@ All state mutations in `.state/` MUST use these scripts for consistency. Never e
 
 ## Scripts
 
+Set `SKILL_DIR` to the directory containing this `SKILL.md` before running
+these commands. Run them from the target project root.
+
 ### Update Wave Status
 
 Transitions wave status with validation:
 
 ```bash
-python3 ~/.kiro/skills/state-update/scripts/update-wave-status.py \
+python3 "$SKILL_DIR/scripts/update-wave-status.py" \
   --wave <n> \
   --status <pending|active|complete|blocked|escalated> \
   --project-root <path> \
@@ -47,7 +50,7 @@ python3 ~/.kiro/skills/state-update/scripts/update-wave-status.py \
 Records a review finding:
 
 ```bash
-python3 ~/.kiro/skills/state-update/scripts/append-review-log.py \
+python3 "$SKILL_DIR/scripts/append-review-log.py" \
   --wave <n> \
   --agent <adversarial-reviewer|adversarial-pe|adversarial-architect|quality> \
   --severity <critical|high|medium|low> \

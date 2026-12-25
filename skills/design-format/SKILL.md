@@ -15,12 +15,15 @@ Tools for creating and validating design files.
 
 ## Scripts
 
+Set `SKILL_DIR` to the directory containing this `SKILL.md` before running
+these commands. Run them from the target project root.
+
 ### Scaffold Design
 
 Creates a new design file from a referenced spec:
 
 ```bash
-python3 ~/.kiro/skills/design-format/scripts/scaffold-design.py \
+python3 "$SKILL_DIR/scripts/scaffold-design.py" \
   --spec <path-to-spec-file> \
   --output-dir <path>
 ```
@@ -36,7 +39,7 @@ python3 ~/.kiro/skills/design-format/scripts/scaffold-design.py \
 Checks a design for structural completeness:
 
 ```bash
-python3 ~/.kiro/skills/design-format/scripts/validate-design.py \
+python3 "$SKILL_DIR/scripts/validate-design.py" \
   <design-file> \
   [--specs-dir <path>]
 ```

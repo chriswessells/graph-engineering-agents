@@ -16,12 +16,15 @@ Assembles and validates evidence chains that prove acceptance criteria are satis
 
 ## Scripts
 
+Set `SKILL_DIR` to the directory containing this `SKILL.md` before running
+these commands. Run them from the target project root.
+
 ### Build Provenance
 
 Scans the project directory and assembles `provenance.json`:
 
 ```bash
-python3 ~/.kiro/skills/provenance-builder/scripts/build-provenance.py \
+python3 "$SKILL_DIR/scripts/build-provenance.py" \
   --project-root <path> \
   [--output <path>] \
   [--dry-run]
@@ -42,7 +45,7 @@ python3 ~/.kiro/skills/provenance-builder/scripts/build-provenance.py \
 Validates an existing provenance file for completeness:
 
 ```bash
-python3 ~/.kiro/skills/provenance-builder/scripts/validate-provenance.py \
+python3 "$SKILL_DIR/scripts/validate-provenance.py" \
   --project-root <path> \
   [--provenance-file <path>] \
   [--wave <n>]

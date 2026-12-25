@@ -1,12 +1,48 @@
 # Graph Engineering Agents
 
-A multi-agent orchestration system for [Kiro CLI](https://github.com/aws/kiro-cli) that automates the full software development lifecycle through coordinated AI agents arranged in a hub-and-spoke DAG (Directed Acyclic Graph).
+A multi-agent orchestration system for Codex and [Kiro CLI](https://github.com/aws/kiro-cli). It coordinates the software development lifecycle through specialized agents arranged in a hub-and-spoke DAG (Directed Acyclic Graph).
+
+## Use with Codex
+
+For this checkout, open the repository in the Codex desktop app or start
+`codex` from its root. The primary session is the orchestrator when you invoke
+`$graph-orchestrator`. It can delegate to seven custom roles under
+`.codex/agents/`. The roles inherit the session model by default. Codex discovers
+the orchestration skill and the ten shared skills under `.agents/skills/`.
+Use a trusted local project so Codex loads the project configuration.
+
+To use the workflow in another project, run these commands from this checkout,
+then open a fresh Codex session in the target project:
+
+```bash
+python3 scripts/install-codex.py /path/to/target-project --dry-run
+python3 scripts/install-codex.py /path/to/target-project
+```
+
+The installer copies project-local roles, skills, scripts, and steering
+references. It skips identical files and stops before copying if any installed
+path conflicts. The target project can use its own `AGENTS.md` and Codex
+settings.
+
+Try a delegation smoke test:
+
+> Use $graph-orchestrator for a focused documentation review. Spawn the
+> adversarial-reviewer custom agent to review README.md. Return its verdict and
+> findings. Leave files untouched.
+
+For an implementation, ask Codex to use `$graph-orchestrator` for the full
+specification, design, DAG, implementation, review, and provenance workflow.
+Use a parent session with workspace write access for implementation. If a
+review needs an enforced read-only boundary, run it in a separate read-only
+session. Codex subagents inherit the parent's sandbox and approvals. The role
+files define editing boundaries as instructions. See the official
+[Codex subagent guide](https://developers.openai.com/codex/subagents).
 
 ## Overview
 
 This project defines an 8-agent architecture where a central orchestrator delegates work to specialized agents, each with strict role boundaries, permissions, and adversarial review loops. The system operates autonomously within defined guardrails, escalating to a human only when review loops exhaust their iteration budget.
 
-## Agents
+## Agents and Kiro models
 
 | Agent | Role | Model |
 |-------|------|-------|
@@ -47,12 +83,14 @@ For research, writing, and ideation work in `~/workplace/shared/`:
 - **Review loops cap at 5 iterations** then escalate to human
 - **Provenance is machine-verifiable** via deterministic Python scripts
 - **Skills-first context strategy** — on-demand loaded, freeing context window for actual work
-- **Strict permissions** — adversarial agents can't touch source code, coder can't write docs, orchestrator can't write or execute
+- **Role separation** — writers own specs and docs, coders own implementation, quality owns tests, and reviewers report findings
 
 ## Project Structure
 
 ```
 graph-engineering-agents/
+├── .agents/skills/            # Codex orchestration skill and links to shared skills
+├── .codex/agents/             # Seven custom Codex subagent roles
 ├── agents/                    # Agent .md files (8 agents)
 │   ├── orchestrator.md
 │   ├── librarian.md
@@ -91,7 +129,7 @@ graph-engineering-agents/
 └── README.md
 ```
 
-## Installation
+## Kiro installation
 
 ```bash
 # Clone the repository
@@ -116,7 +154,7 @@ The install script copies:
 - `skills/*/` → `~/.kiro/skills/`
 - `steering/*.md` → `~/.kiro/steering/`
 
-## Known Limitations
+## Known Kiro limitations
 
 **Sub-agent tool provisioning is not yet supported by the platform.** ([kirodotdev/Kiro#10874](https://github.com/kirodotdev/Kiro/issues/10874) — Subagents don't load custom agent tool configurations)
 
@@ -135,7 +173,7 @@ This means the orchestrator's multi-agent delegation workflow — where the code
 
 The agent configurations in this repo are forward-compatible — once the platform supports custom agent resolution in sub-agent dispatch, the system will work as designed without config changes.
 
-## Usage
+## Kiro usage
 
 ```bash
 # Start with the orchestrator (full delegation)
@@ -173,7 +211,7 @@ python3 -m pytest tests/test_agent_frontmatter.py -v
 
 ## Requirements
 
-- [Kiro CLI](https://github.com/aws/kiro-cli) v2.18.0+ with `--v3` flag
+- A local Codex client with custom subagent support, or [Kiro CLI](https://github.com/aws/kiro-cli) v2.18.0+ with the `--v3` flag
 - Python 3.12+
 - Git 2.40+
 

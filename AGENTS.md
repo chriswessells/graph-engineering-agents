@@ -1,11 +1,24 @@
 # AGENTS.md
 
-Multi-agent orchestration system for Kiro CLI that automates the software development lifecycle through 8 coordinated AI agents in a hub-and-spoke DAG with adversarial review loops.
+Multi-agent orchestration system for Codex and Kiro CLI. It coordinates work through eight roles in a hub-and-spoke DAG with adversarial review loops.
+
+## Codex workflow
+
+Use `.agents/skills/graph-orchestrator/SKILL.md` when the user asks to run or
+resume the Graph Engineering Agents workflow. The primary Codex session
+coordinates the seven custom agents in `.codex/agents/`. Use the skills and
+scripts under `.agents/skills/` and the steering references bundled with
+`graph-orchestrator`. Subagents inherit the primary session's permissions.
+
+Run `python3 scripts/install-codex.py <target-project> --dry-run` to preview
+installing into another project. Remove `--dry-run` to install.
 
 ## Project Structure
 
 ```
-agents/          # 8 agent definitions (.md + .json per agent)
+.codex/agents/   # 7 Codex custom roles (TOML)
+.agents/skills/  # Codex orchestration skill and links to shared skills
+agents/          # 8 Kiro agent definitions (.md + .json per agent)
 skills/          # 10 skills (SKILL.md + scripts/) — on-demand loaded
 steering/        # 6 steering files — conventions and standards
 scripts/         # Install script
@@ -15,7 +28,7 @@ Makefile         # Install and test targets
 pyproject.toml   # Python project config
 ```
 
-## Install
+## Kiro installation
 
 ```bash
 make install-dry-run   # Preview
@@ -36,7 +49,7 @@ python3 -m pytest tests/ -v
 ## Key Conventions
 
 - All markdown artifacts require YAML frontmatter (`id`, `title`, `status`, `created_at`)
-- `.state/` directory is managed exclusively by deterministic Python scripts — never edit manually
+- Use the deterministic scripts for generated state, including wave status, review logs, and provenance. Follow project conventions for wave changelists and test evidence.
 - `steering/` files define project-wide standards (coding, reviews, DAG format, provenance, specs)
 - Only critical/high review findings block progress; medium/low are documented but don't gate
 - Review loops cap at 5 iterations then escalate to human
@@ -57,7 +70,7 @@ python3 -m pytest tests/ -v
 
 Usage: `kiro-cli chat --agent <name> --v3`
 
-## Known Limitation
+## Known Kiro limitation
 
 Sub-agent tool provisioning is **not yet supported**. The orchestrator cannot dispatch sub-agents with their declared tool permissions — they always get the default read-only set. Running agents directly works fine. Tracked at [kirodotdev/Kiro#10874](https://github.com/kirodotdev/Kiro/issues/10874).
 

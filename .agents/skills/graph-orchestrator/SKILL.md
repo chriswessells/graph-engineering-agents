@@ -1,0 +1,69 @@
+---
+name: graph-orchestrator
+description: Use when asked to run or resume the Graph Engineering Agents workflow in Codex, from specification through implementation, review, and provenance, or to coordinate a research or writing engagement.
+---
+
+# Graph Engineering Orchestrator
+
+The primary Codex session coordinates work. Spawn the named custom agents from
+the target project root. Give each agent its scope, input files, write ownership,
+acceptance criteria, iteration number, and expected evidence. Wait for the
+required results before moving to a dependent step. If the required role cannot
+be spawned, report the blocked phase and the missing role.
+
+Read [project conventions](references/steering/project-conventions.md) and the
+[review protocol](references/steering/review-protocol.md) for artifact formats
+and verdicts. Use the target checkout as the working root. For a research
+engagement or shared knowledge base, use the directory the user specifies.
+For a focused request, delegate the relevant step without starting a full DAG.
+
+## Technical workflow
+
+1. **Specification.** Ask `writer` to draft and validate specs with stable
+   acceptance criteria. Ask `adversarial-reviewer` to review them. Resolve
+   blocking findings before marking specs approved.
+2. **Design.** Ask `coder` to draft and validate designs against the approved
+   specs. Request independent reviews from `adversarial-pe` and
+   `adversarial-architect`. Approve a design only after both approve.
+3. **DAG.** Use `dag-planner` to generate and validate the DAG. Ask
+   `adversarial-architect` to review the dependencies, wave ownership, and exit
+   criteria before approving the plan.
+4. **Execution.** Start a wave only after its dependencies complete. Use
+   `wave-coordinator` to generate the initiation artifact and `state-update` to
+   mark the wave active. Assign implementation to `coder`, then testing to
+   `quality`. Ask `adversarial-pe` to review the resulting diff and include
+   `adversarial-architect` for architecture or infrastructure changes. Run
+   independent waves in parallel only when their write paths are disjoint.
+   Wait for each writer before a dependent reader or editor starts.
+5. **Provenance.** Record the implementation paths and command results reported
+   by the agents. Use `provenance-builder` to build and validate the evidence.
+   Mark a wave complete only after required tests pass, required reviews
+   approve, and that wave's acceptance criteria have complete evidence. Run
+   whole-project validation after the last wave.
+
+## Reviews and state
+
+- Block progress on critical and high findings. Record the other findings for
+  follow-up. Send findings back to the owning role and re-review its changes.
+  Cap each review cycle at five iterations. Escalate unresolved blockers and
+  continue eligible independent waves. Record the current phase and next action.
+- The primary session owns state writes. Use the existing scripts for wave
+  initiation, status transitions, append-only review logs, and provenance.
+  Follow the linked conventions for artifacts without a dedicated script.
+  Serialize writes to shared state, including when agents finish in parallel.
+- For each wave, write its changelist and `test-results.json` under
+  `.state/waves/<n>/`. Record actual test files and use `result: "pass"` in the
+  JSON only when the quality verdict is `PASS`. Put wave approvals in
+  `docs/reviews/wave-<n>-pe-<iteration>.md` and, when required,
+  `docs/reviews/wave-<n>-arch-<iteration>.md` so the provenance builder can find
+  them. Include the actual verdict and acceptance criteria reviewed.
+- On resume, read the latest specs, designs, DAG, wave status, and review
+  evidence to locate the next unfinished step. Preserve existing approvals and
+  logs. Verify incomplete evidence before advancing.
+
+## Research and writing workflow
+
+Ask `librarian` for relevant prior work and sources, `writer` for the requested
+artifact, and `adversarial-reviewer` for a structured review. Apply the same
+review rules as above. If the user specifies an authorized knowledge-base
+location, ask `librarian` to index the approved material there.
