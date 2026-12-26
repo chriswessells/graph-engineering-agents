@@ -10,6 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "dag-planner" / "scripts"))
 from dag_state import _reject_nonfinite, _unique_object
+from criterion_requirements import observation_overlap, requirements_for_wave
 from run_context import RunContext, StateError, read_markdown_fields
 
 DIGEST = re.compile(r"[0-9a-f]{64}")
@@ -136,9 +137,9 @@ def _artifact_digest(context: RunContext, relative: str) -> str:
     return digest
 
 
-def _live_files(
-    context: RunContext, dag: dict, digest: str, wave_number: int, test_paths: list[str],
-) -> tuple[dict[str, dict[str, str]], list[str]]:
+def wave_implementation_paths(
+    context: RunContext, dag: dict, digest: str, wave_number: int,
+) -> tuple[set[str], set[str], list[str]]:
     changed, source = read_wave_changelist(context, dag, digest, wave_number)
     wave = context.wave(dag, wave_number)
     deliverables = {
@@ -146,17 +147,51 @@ def _live_files(
         for design_id in wave["designs"]
         for path in dag["scope"]["deliverables"].get(design_id, [])
     }
-    paths = {
-        "deliverables": deliverables,
-        "implementation": source | (deliverables & changed),
-        "tests": set(_checked_test_paths(test_paths)),
-    }
+    implementations = source | (deliverables & changed)
     gaps = [
         f"declared deliverable missing from wave changelist: {path}"
         for path in sorted(deliverables - changed)
     ]
-    if not paths["implementation"]:
+    if not implementations:
         gaps.append("no implementation files listed in the wave changelist")
+    return deliverables, implementations, gaps
+
+
+def wave_test_paths(context: RunContext, digest: str, wave_number: int) -> list[str]:
+    path = context.wave_file(wave_number, "test-results.json")
+    record = context.read_state(path, "test results", allow_missing=True)
+    if record is None:
+        return []
+    context.require_binding(record, wave_number, digest, str(path))
+    paths = record.get("test_files", [])
+    return _checked_test_paths(paths) if paths else []
+
+
+def _shared_observation_gaps(
+    context: RunContext, dag: dict, wave_number: int, base_paths: set[str],
+) -> list[str]:
+    requirements = requirements_for_wave(context, dag, wave_number)
+    gaps = []
+    for criterion, items in requirements.items():
+        for item, requirement in items.items():
+            if requirement["type"] != "observation":
+                continue
+            path = requirement["path"]
+            if overlap := observation_overlap(context, path, base_paths):
+                gaps.append(
+                    f"criterion {criterion} item {item}: observation {path} also serves as "
+                    f"base wave evidence at {overlap}; use separate files"
+                )
+    return gaps
+
+
+def _live_files(
+    context: RunContext, dag: dict, digest: str, wave_number: int, test_paths: list[str],
+) -> tuple[dict[str, dict[str, str]], list[str]]:
+    deliverables, implementation, gaps = wave_implementation_paths(context, dag, digest, wave_number)
+    tests = set(_checked_test_paths(test_paths))
+    paths = {"deliverables": deliverables, "implementation": implementation, "tests": tests}
+    gaps.extend(_shared_observation_gaps(context, dag, wave_number, deliverables | implementation | tests))
     hashes = {}
     for relative in sorted(set().union(*paths.values())):
         try:

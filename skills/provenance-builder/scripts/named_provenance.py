@@ -15,6 +15,7 @@ from run_context import (
     read_markdown_fields,
 )
 from named_evidence import parse_evidence_json, read_registered_report, read_wave_changelist
+from criterion_requirements import requirements_for_wave
 
 
 def reject_named_evidence(record: object, path: Path) -> None:
@@ -184,10 +185,13 @@ def _wave_entries(criteria: list[dict], wave_number: int | None) -> list[dict]:
 
 
 def _details(criteria: list[dict]) -> list[dict]:
-    return [
-        {"id": entry["id"], "status": entry["status"], "gaps": entry["gaps"].copy()}
-        for entry in criteria
-    ]
+    details = []
+    for entry in criteria:
+        detail = {"id": entry["id"], "status": entry["status"], "gaps": entry["gaps"].copy()}
+        if "required_evidence" in entry:
+            detail["required_evidence"] = entry["required_evidence"]
+        details.append(detail)
+    return details
 
 
 def _summarize(details: list[dict], errors: list[str] | None = None) -> dict:
@@ -291,6 +295,10 @@ def _collect_evidence(
             wave_gaps.extend(review_gaps)
             wave_gaps.append("no review approvals recorded")
 
+        requirements = requirements_for_wave(context, dag, number)
+        base_paths = source_paths | set(test_paths)
+        for design_id in wave["designs"]:
+            base_paths.update(dag["scope"]["deliverables"].get(design_id, []))
         for design_id in wave["designs"]:
             deliverables = dag["scope"]["deliverables"].get(design_id, [])
             files, implementation_gaps = _implementation(
@@ -298,7 +306,7 @@ def _collect_evidence(
             )
             gaps = implementation_gaps + wave_gaps
             for entry in census[design_id]:
-                criteria.append({
+                row = {
                     **entry,
                     "implementation": {"wave": wave["id"], "files": files, "commit": None},
                     "tests": tests,
@@ -306,8 +314,32 @@ def _collect_evidence(
                     "evidence": evidence,
                     "status": "partial" if gaps else "satisfied",
                     "gaps": gaps,
-                })
+                }
+                items = requirements.get(entry["id"])
+                if items:
+                    _add_required_evidence(context, dag, digest, number, row, items, base_paths)
+                criteria.append(row)
     return criteria, review_iterations
+
+
+def _add_required_evidence(
+    context: RunContext, dag: dict, digest: str, number: int, row: dict,
+    items: dict, base_paths: set[str],
+) -> None:
+    from criterion_evidence import read_item
+
+    results = []
+    gaps = row["gaps"].copy()
+    for item_id, requirement in sorted(items.items()):
+        result, diagnostics = read_item(
+            context, dag, digest, number, row["id"], item_id, requirement,
+            base_paths=base_paths, review_approved=has_approved_verdict,
+        )
+        results.append(result)
+        gaps.extend(diagnostics)
+    row["required_evidence"] = results
+    row["gaps"] = gaps
+    row["status"] = "partial" if gaps else "satisfied"
 
 
 def _read_report_bytes(context: RunContext, path: Path) -> bytes | None:

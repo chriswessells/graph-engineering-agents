@@ -65,6 +65,14 @@ Named validation checks the registered reports independently against current fil
 
 Refreshing a completed wave preserves its terminal status and timestamp. The run archives previous provenance at `evidence/archive/provenance/<digest>.json` and previous quality results at `waves/<n>/evidence/archive/test-results/<digest>.json`. Numbered review files retain their original paths. Archive names identify the exact saved bytes. Snapshots and receipts remain available under `waves/<n>/evidence/`.
 
+## Criterion-Specific Evidence
+
+An approved named spec may include a single-line JSON `evidence_requirements` field mapping local acceptance criterion IDs to item IDs and their exact `type` and `path`. The approved plan seals this field with the spec. Every declared item supplements the wave's regular passing quality and review evidence. Undeclared criteria and named plans without requirements retain their existing wave-wide evidence. Legacy invocations keep their existing behavior.
+
+A `test` item needs an independently captured and registered passing result for its declared test file and the wave's base implementation and deliverable files. An `observation` item needs a present artifact at its declared path and an independently registered structured approval of that artifact's captured contents. The observation can document deviations or incomplete trials. Its path cannot share a declared deliverable, selected implementation file, or base test, including paths that resolve to the same file. An item test can share a test file with base quality and still requires its own registration.
+
+Item bindings and history live under `waves/<n>/evidence/criteria/<spec>/<AC>/<item>/` in the named run. Validation compares each item's `binding.json` to its latest registered attempt and verifies the exact report bytes, captured paths and contents, and item identity. Only opted-in provenance rows add `required_evidence`. A missing, stale, invalid, or unsuccessful item leaves its criterion incomplete during live validation of saved provenance. Unrelated criteria remain traceable if their evidence is valid. Rebuilding reports the gap using the current bindings. See the [criterion evidence commands](../skills/provenance-builder/SKILL.md#capture-and-register-criterion-evidence).
+
 ---
 
 ## What Counts as Evidence
