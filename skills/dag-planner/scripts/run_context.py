@@ -20,6 +20,7 @@ from dag_state import (
     read_wave_status,
 )
 from dag_validation import check_wave_ordering, detect_cycles
+from criterion_requirements import check_declared_observations, parse_criterion_requirements
 
 RUN_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 ARTIFACT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
@@ -231,6 +232,7 @@ class RunContext:
                 or declared_count.lstrip("0") != str(len(criteria))
             ):
                 raise StateError(f"{relative} acceptance_criteria_count does not match its criteria")
+            parse_criterion_requirements(fields, criteria, relative)
         return record, fields, text
 
     def check_plan(self, dag: dict) -> None:
@@ -250,10 +252,15 @@ class RunContext:
         if not isinstance(deliverables, dict) or not deliverables.keys() <= designs.keys():
             raise StateError("Invalid named DAG deliverable scope")
 
+        requirements_by_spec = {}
         for spec_id, saved in specs.items():
-            current, _, _ = self.artifact_record("spec", spec_id)
+            current, fields, content = self.artifact_record("spec", spec_id)
             if current != saved:
                 raise StateError(f"Spec {spec_id!r} no longer matches the reviewed scope")
+            if "evidence_requirements" in fields:
+                requirements_by_spec[spec_id] = parse_criterion_requirements(
+                    fields, extract_ac_ids(content), current["path"],
+                )
         design_specs = []
         for design_id, saved in designs.items():
             current, _, _ = self.artifact_record("design", design_id)
@@ -276,6 +283,8 @@ class RunContext:
                 item = PurePosixPath(path)
                 if item.is_absolute() or not item.parts or ".." in item.parts or item.as_posix() != path:
                     raise StateError(f"Invalid checkout-relative deliverable path: {path}")
+        if requirements_by_spec:
+            check_declared_observations(self, dag, requirements_by_spec)
 
         references = dag.get("external_dependencies")
         if not isinstance(references, list):

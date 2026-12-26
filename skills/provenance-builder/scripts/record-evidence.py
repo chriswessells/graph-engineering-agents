@@ -8,6 +8,7 @@ from pathlib import Path
 
 from named_evidence import capture_snapshot, register_report
 from dag_state import project_lock
+from criterion_evidence import capture_item, register_item
 from run_context import RunContext, StateError
 
 
@@ -27,7 +28,14 @@ def main() -> None:
     review = commands.add_parser("record-review", help="Register an actual review report")
     review.add_argument("--role", choices=("pe", "arch"), required=True)
     review.add_argument("--iteration", type=int, required=True)
-    for command in (tests, review):
+    item_capture = commands.add_parser("capture-item", help="Capture the files for a required criterion item")
+    item_record = commands.add_parser("record-item", help="Register the result for a required criterion item")
+    for command in (item_capture, item_record):
+        command.add_argument("--criterion", required=True, metavar="SPEC/AC-N")
+        command.add_argument("--item", required=True)
+        command.add_argument("--attempt", type=int, required=True)
+    item_capture.add_argument("--review-role", choices=("pe", "arch"))
+    for command in (tests, review, item_record):
         command.add_argument("--snapshot", required=True, help="Snapshot ID captured before checking")
         command.add_argument("--report", required=True, help="Checkout-relative staged report path")
 
@@ -44,6 +52,16 @@ def main() -> None:
                 result = capture_snapshot(
                     context, dag, digest, args.wave, args.test_file,
                     role=args.review_role, iteration=args.review_iteration,
+                )
+            elif args.command == "capture-item":
+                result = capture_item(
+                    context, dag, digest, args.wave, args.criterion, args.item, args.attempt,
+                    role=args.review_role,
+                )
+            elif args.command == "record-item":
+                result = register_item(
+                    context, dag, digest, args.wave, args.criterion, args.item, args.attempt,
+                    args.snapshot, args.report,
                 )
             else:
                 result = register_report(

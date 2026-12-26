@@ -62,6 +62,57 @@ files stable during checks and review. Registration rechecks live scope and byte
 before it publishes the report. If the scope or a covered file changes, capture
 the current files and rerun the affected checks or review before registering.
 
+### Capture and Register Criterion Evidence
+
+A named spec can declare additional requirements for selected acceptance
+criteria in its sealed `evidence_requirements` field. See the [named-run
+example](../dag-planner/named-runs.md#plan-and-approve). Keep recording the
+base wave quality and review. On a started wave, capture each criterion item
+before its test or observation review begins. Use the full criterion ID and an
+attempt number higher than the last registered attempt for that item. Pass
+`--review-role pe` or `--review-role arch` for an observation.
+
+```bash
+python3 "$SKILL_DIR/scripts/record-evidence.py" \
+  --project-root "$CHECKOUT" --run "$RUN_ID" --wave 1 \
+  capture-item --criterion session-guide/AC-1 --item protocol --attempt 1
+
+python3 "$SKILL_DIR/scripts/record-evidence.py" \
+  --project-root "$CHECKOUT" --run "$RUN_ID" --wave 1 \
+  capture-item --criterion session-guide/AC-5 --item before-after --attempt 1 \
+  --review-role pe
+```
+
+Stage each actual report at a checkout-relative path. Copy the capture's
+`run_id`, numeric `wave`, `dag_digest`, `criterion_id`, `item_id`, `evidence_type`,
+`artifact_path`, numeric `attempt`, and `snapshot_id` into the report. The test
+report is JSON and includes the actual `result` (`pass` or `fail`). The observation
+review is Markdown. Its frontmatter also includes the captured `review_role`,
+and its body uses the structured review verdict. Keep the staged review separate
+from the declared observation artifact. For example, an approved observation
+can describe an incomplete before-and-after trial and explain what was missing.
+
+Set the snapshot variables to the corresponding capture IDs and register the
+staged reports:
+
+```bash
+python3 "$SKILL_DIR/scripts/record-evidence.py" \
+  --project-root "$CHECKOUT" --run "$RUN_ID" --wave 1 \
+  record-item --criterion session-guide/AC-1 --item protocol --attempt 1 \
+  --snapshot "$PROTOCOL_SNAPSHOT" --report staged-protocol.json
+
+python3 "$SKILL_DIR/scripts/record-evidence.py" \
+  --project-root "$CHECKOUT" --run "$RUN_ID" --wave 1 \
+  record-item --criterion session-guide/AC-5 --item before-after --attempt 1 \
+  --snapshot "$OBSERVATION_SNAPSHOT" --report staged-observation-review.md
+```
+
+Registration checks the captured paths and contents and publishes the item's
+current `binding.json`. When an item needs fresh evidence, capture again with a
+higher attempt, rerun the test or review, then register the new report and rebuild
+provenance. A different observation reviewer role still uses the next attempt
+number for the same item. Earlier attempts remain available in item history.
+
 ### Build Provenance
 
 Scans the project directory and assembles `provenance.json`:
@@ -120,6 +171,11 @@ the requested wave or run. A stale report identifies affected paths. Older
 named reports without content registration are unverified. Capture, rerun, and
 register fresh evidence before rebuilding and validating. Rebuilds preserve
 the existing report bindings. The `--provenance-file` option applies to legacy mode.
+
+For each opted-in criterion, validation also checks every declared evidence item
+and reports gaps against that criterion. Missing observations or item bindings
+are detected against saved provenance without rebuilding. Other criteria remain
+traceable when their own evidence and the shared base evidence are valid.
 
 ## Evidence Chain
 

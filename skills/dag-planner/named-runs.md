@@ -33,6 +33,14 @@ run_step dag-planner/scripts/validate-dag.py
 
 Select approved specs and their corresponding approved designs by ID. Repeat `--spec`, `--design`, and `--deliverable` as needed. Each deliverable path is relative to the checkout. The file may be created during execution. To declare a prerequisite in a different named run, pass `--requires issue-11:1` when generating the DAG. That pins wave 1 of the other run to its sealed plan. The dependent run plans only its own work and waits to start until the prerequisite wave records provenance-verified completion.
 
+For a criterion that needs evidence beyond the wave's quality and review, add a single-line JSON `evidence_requirements` field to the spec's frontmatter before approval. The keys are local acceptance criterion IDs, then item IDs. For example, the `session-guide` spec can require a test for AC-1 and a reviewed observation for AC-5:
+
+```yaml
+evidence_requirements: {"AC-1":{"protocol":{"type":"test","path":"tests/test_session_guide.py"}},"AC-5":{"before-after":{"type":"observation","path":"evidence/live-before-after.md"}}}
+```
+
+Each item declares exactly `type` (`test` or `observation`) and a normalized checkout-relative `path`. An item ID uses 1–64 lowercase letters, digits, or hyphens and begins with a letter or digit. An observation file can be created during execution. Keep it outside the wave's declared deliverables and selected implementation and base test files, including paths that resolve to the same file. A criterion-specific test may use a file already used in wave quality and still needs its own captured result. The approved plan digest covers the spec bytes, including these requirements.
+
 Have the architect review the selected scope, dependencies, and waves, then record the validator's `digest` with the verdict. Use that exact digest after approval:
 
 ```bash
@@ -95,6 +103,8 @@ run_step provenance-builder/scripts/record-evidence.py --wave 1 \
 
 Registration verifies the captured file set and contents, then publishes the reports to `.state/runs/issue-12/waves/1/test-results.json` and `.state/runs/issue-12/reviews/wave-1-pe-1.md`. Keep covered files stable while agents check them. If registration reports changed paths, capture the current files and rerun the affected checks before recording fresh evidence. The latest review iteration for each role determines its approval evidence.
 
+If a spec declares criterion-specific items, [capture and register each item](../provenance-builder/SKILL.md#capture-and-register-criterion-evidence) in addition to the base wave evidence. Address it by full criterion ID (`session-guide/AC-5`) and item ID (`before-after`). An approved observation can document deviations or incomplete trials. Its review is maintained separately from the observation artifact. Missing, stale, or unsuccessful item evidence appears against its own criterion in live validation, including when validating previously saved provenance without rebuilding.
+
 Build the run's provenance and validate the active wave before recording completion:
 
 ```bash
@@ -139,3 +149,5 @@ This command reads the saved digest, `dag_status`, wave states, and current evid
 ## Legacy runs and migration
 
 Omitting `--run` keeps checkout-wide discovery, `.state/dag.json`, `.state/waves/`, `.state/provenance.json`, and `docs/reviews/`. To continue a legacy run, use those commands without a run ID and retain its existing state and approvals. To move work into named execution, leave the legacy files in place, select the intended approved artifacts in a fresh named run, and record new approval and run-bound evidence. Historical state remains available through the legacy workflow.
+
+Named runs without `evidence_requirements` continue to use wave-wide evidence and can validate current saved provenance without rebuilding. In an opted-in wave, criteria without declarations still use that same base evidence.
