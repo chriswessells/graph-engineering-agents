@@ -22,7 +22,7 @@ If any link in the chain is missing, the AC is NOT satisfied.
 
 ## provenance.json Schema
 
-Location: `.state/provenance.json`
+Location: `.state/provenance.json` in legacy mode and `.state/runs/<id>/provenance.json` with `--run <id>`.
 
 ```json
 {
@@ -56,6 +56,8 @@ Location: `.state/provenance.json`
   "knowledge_updated": true | false
 }
 ```
+
+Named provenance includes `run_id`, `dag_digest`, and `external_dependencies`. Its AC index comes from the selected specs in the approved named plan. Each declared deliverable path must appear in the associated wave changelist and resolve to a file inside the checkout. Validation compares the canonical provenance with current run evidence, including passing test files and structured review approval, before the status script records `provenance_verified: true` on completion.
 
 ---
 

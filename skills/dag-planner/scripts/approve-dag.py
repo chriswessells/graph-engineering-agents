@@ -18,13 +18,17 @@ from dag_state import (
     read_object,
 )
 from dag_validation import validate_dag
+from run_context import RunContext, protect_legacy_override
 
 
 def approve_dag(project_root: Path, expected_digest: str) -> dict:
     path = dag_path(project_root)
     with project_lock(project_root):
+        protect_legacy_override(path)
         destination, _ = dag_output_path(project_root, path)
         dag = read_object(path, "DAG")
+        if "run_id" in dag:
+            raise StateError("A named DAG must be approved with --run")
         result = validate_dag(dag, project_root)
         if result["verdict"] != "VALID":
             raise StateError("Invalid DAG: " + "; ".join(result["errors"]))
@@ -54,13 +58,37 @@ def approve_dag(project_root: Path, expected_digest: str) -> dict:
     return {"success": True, "digest": digest, "approved_at": dag["approved_at"], "output": str(path)}
 
 
+def approve_named_dag(context: RunContext, expected_digest: str) -> dict:
+    with project_lock(context.project_root):
+        dag, digest = context.load_plan(allow_complete=True)
+        if digest != expected_digest:
+            raise StateError(f"Reviewed DAG digest does not match run {context.run_id!r}")
+        progressed = context.progressed(digest)
+        if not has_approval(dag, digest, allow_complete=True):
+            if progressed:
+                raise StateError("Cannot approve an unsealed progressed named run")
+            dag["status"] = "approved"
+            dag["approved_at"] = datetime.now(timezone.utc).isoformat()
+            dag["approval_digest"] = digest
+            atomic_write(context.dag_file, json.dumps(dag, indent=2) + "\n")
+    return {
+        "success": True, "run_id": context.run_id, "digest": digest,
+        "approved_at": dag["approved_at"], "output": str(context.dag_file),
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project-root", type=Path, required=True, help="Project root directory")
     parser.add_argument("--expected-digest", required=True, help="Digest recorded by the architect")
+    parser.add_argument("--run", help="Named workflow run")
     args = parser.parse_args()
     try:
-        print(json.dumps(approve_dag(args.project_root, args.expected_digest)))
+        if args.run is None:
+            result = approve_dag(args.project_root, args.expected_digest)
+        else:
+            result = approve_named_dag(RunContext(args.project_root, args.run), args.expected_digest)
+        print(json.dumps(result))
     except (StateError, OSError, RuntimeError) as error:
         print(json.dumps({"success": False, "error": str(error)}))
         raise SystemExit(1) from error

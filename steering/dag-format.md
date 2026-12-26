@@ -6,7 +6,7 @@ Schema and rules for the execution DAG that drives wave-based development.
 
 ## File Location
 
-`.state/dag.json` — Created during Phase 3 (DAG Planning), consumed during Phase 4 (Wave Execution).
+`.state/dag.json` is the legacy DAG. With `--run <id>`, the DAG is at `.state/runs/<id>/dag.json`. Both are created during planning and consumed during execution.
 
 ---
 
@@ -38,6 +38,8 @@ Schema and rules for the execution DAG that drives wave-based development.
 ```
 
 Draft plans omit `approval_digest` until approval is recorded.
+
+Named plans also record `run_id`, selected specs and designs with checkout-relative paths and file digests, design-scoped deliverables, and pinned `external_dependencies`. This scope is part of the reviewed plan digest. Each external reference names a run and a wave and records that run's approved DAG digest. External readiness requires the referenced wave's matching, provenance-verified terminal status.
 
 ---
 

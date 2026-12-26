@@ -57,6 +57,14 @@ def _output_aliases(path: Path):
     raise StateError("DAG output contains a symlink loop or too many redirects")
 
 
+def protect_legacy_override(path: Path) -> None:
+    """Keep legacy paths and aliases out of named-run state."""
+    for alias in _output_aliases(path):
+        parts = [part.casefold() for part in alias.parts]
+        if any(parent == ".state" and child == "runs" for parent, child in zip(parts, parts[1:])):
+            raise StateError(f"Legacy override cannot access named-run state: {alias}")
+
+
 def dag_output_path(project_root: Path, output: Path) -> tuple[Path, bool]:
     """Resolve the candidate and reserve workflow paths for their owning command."""
     canonical = dag_path(project_root.resolve())
@@ -138,7 +146,7 @@ def read_object(path: Path, label: str, *, allow_missing: bool = False) -> dict 
     return data
 
 
-def dag_shape_errors(dag: dict) -> list[str]:
+def dag_shape_errors(dag: dict, state_directory: str = ".state") -> list[str]:
     """Check the structure needed by the validator and the readiness gate."""
     waves = dag.get("waves")
     if not isinstance(waves, list):
@@ -159,7 +167,7 @@ def dag_shape_errors(dag: dict) -> list[str]:
             ):
                 errors.append(f"Wave '{expected_id}' requires a '{key}' array of strings")
         if "initiation_file" in wave and (
-            wave["initiation_file"] != f".state/waves/{number}/initiation.md"
+            wave["initiation_file"] != f"{state_directory}/waves/{number}/initiation.md"
         ):
             errors.append(f"Wave '{expected_id}' has an incorrect initiation_file")
     return errors
@@ -182,12 +190,13 @@ def dag_digest(dag: dict) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def has_approval(dag: dict, digest: str) -> bool:
+def has_approval(dag: dict, digest: str, *, allow_complete: bool = False) -> bool:
     """Check that the recorded approval still applies to this plan."""
     phase = dag.get("status")
     timestamp = dag.get("approved_at")
     if (
-        not isinstance(phase, str) or phase not in APPROVED_PHASES
+        not isinstance(phase, str)
+        or (phase not in APPROVED_PHASES and not (allow_complete and phase == "complete"))
         or dag.get("approval_digest") != digest or not isinstance(timestamp, str)
     ):
         return False
@@ -234,7 +243,11 @@ def progressed_waves(project_root: Path) -> list[dict]:
 
 def require_wave_ready(project_root: Path, wave_number: int) -> tuple[dict, str]:
     """Return the frozen wave definition and digest after verifying readiness."""
-    dag = read_object(dag_path(project_root), "DAG")
+    path = dag_path(project_root)
+    protect_legacy_override(path)
+    dag = read_object(path, "DAG")
+    if "run_id" in dag:
+        raise StateError("Named DAG must be executed with --run")
     errors = dag_shape_errors(dag)
     if errors:
         raise StateError("; ".join(errors))
@@ -252,11 +265,14 @@ def require_wave_ready(project_root: Path, wave_number: int) -> tuple[dict, str]
         if number is None or number >= wave_number:
             raise StateError(f"Invalid prerequisite {predecessor!r} for {wave['id']}")
         path = wave_status_path(project_root, number)
+        protect_legacy_override(path)
         state = read_wave_status(path, number, allow_missing=True)
         if state is None:
             raise StateError(f"Prerequisite {predecessor} has no status file: {path}")
         if state["status"] != "complete":
             raise StateError(f"Prerequisite {predecessor} is {state['status']}, expected complete")
+        if "run_id" in state:
+            raise StateError(f"Prerequisite {predecessor} belongs to a named run")
         if state.get("dag_digest") != digest:
             raise StateError(f"Prerequisite {predecessor} has no matching DAG digest: {path}")
     return wave, digest

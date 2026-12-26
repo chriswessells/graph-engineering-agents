@@ -26,6 +26,7 @@ Scans the project directory and assembles `provenance.json`:
 ```bash
 python3 "$SKILL_DIR/scripts/build-provenance.py" \
   --project-root <path> \
+  [--run <id>] \
   [--output <path>] \
   [--dry-run]
 ```
@@ -40,6 +41,11 @@ python3 "$SKILL_DIR/scripts/build-provenance.py" \
 
 **Output:** JSON with `success`, `output` path, `total_acs`, `satisfied` count, `verdict`.
 
+With `--run`, build from the selected specs and the run's bound wave evidence.
+Declared deliverables can be documentation or other files in the checkout.
+The canonical output is `.state/runs/<id>/provenance.json`. Use `--output` only
+in legacy mode. See the [named-run workflow](../dag-planner/named-runs.md).
+
 ### Validate Provenance
 
 Validates an existing provenance file for completeness:
@@ -47,6 +53,7 @@ Validates an existing provenance file for completeness:
 ```bash
 python3 "$SKILL_DIR/scripts/validate-provenance.py" \
   --project-root <path> \
+  [--run <id>] \
   [--provenance-file <path>] \
   [--wave <n>]
 ```
@@ -63,6 +70,10 @@ python3 "$SKILL_DIR/scripts/validate-provenance.py" \
 **Exit codes:** 0 = COMPLETE, 1 = INCOMPLETE or error.
 
 **Wave filtering:** Use `--wave <n>` to validate only ACs from a specific wave.
+
+Named validation checks the expected acceptance criteria and compares the
+recorded evidence with current files for the requested wave or run. Use the
+canonical provenance file with `--run`; `--provenance-file` is a legacy option.
 
 ## Evidence Chain
 

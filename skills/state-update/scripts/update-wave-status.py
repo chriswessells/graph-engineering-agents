@@ -25,6 +25,7 @@ from dag_state import (
     require_wave_ready,
     wave_status_path,
 )
+from run_context import RunContext, named_provenance_module, protect_legacy_override
 
 VALID_TRANSITIONS = {
     "pending": {"active"},
@@ -66,14 +67,30 @@ def validate_transition(current: str, target: str) -> tuple[bool, str]:
 def update_status(args: argparse.Namespace) -> dict:
     if args.wave < 1:
         raise StateError("Wave number must be positive")
-    path = wave_status_path(args.project_root, args.wave)
+    context = RunContext(args.project_root, args.run)
     explicit_designs = args.designs.split(",") if args.designs else None
-    with project_lock(args.project_root):
-        existing = read_wave_status(path, args.wave, allow_missing=True)
+    with project_lock(context.project_root):
+        if context.run_id is None:
+            path = wave_status_path(args.project_root, args.wave)
+            protect_legacy_override(path)
+            existing = read_wave_status(path, args.wave, allow_missing=True)
+            if existing is not None and "run_id" in existing:
+                raise StateError("Named wave status must be updated with --run")
+        else:
+            dag, digest = context.load_plan(require_approval=True)
+            wave = context.wave(dag, args.wave)
+            path = context.check_state_path(context.wave_file(args.wave, "status.json"))
+            existing = context.wave_status(args.wave, digest, allow_missing=True)
         data = existing if existing is not None else create_default_status(args.wave, explicit_designs)
+        if context.run_id is not None:
+            data.update(run_id=context.run_id, designs=wave["designs"])
+            if existing is None:
+                data["dag_digest"] = None
         current = data["status"]
 
         if existing is None and args.status == "pending":
+            if context.run_id is not None and explicit_designs is not None and explicit_designs != wave["designs"]:
+                raise StateError("--designs does not match the approved wave definition")
             atomic_write(path, json.dumps(data, indent=2))
             return {"success": True, "status": "pending", "wave": args.wave}
 
@@ -82,8 +99,13 @@ def update_status(args: argparse.Namespace) -> dict:
             raise StateError(error_msg)
 
         if args.status == "active":
-            wave, digest = require_wave_ready(args.project_root, args.wave)
-            require_current_initiation(args.project_root, args.wave, digest)
+            if context.run_id is None:
+                protect_legacy_override(context.wave_file(args.wave, "initiation.md"))
+                wave, digest = require_wave_ready(args.project_root, args.wave)
+                require_current_initiation(args.project_root, args.wave, digest)
+            else:
+                context.check_prerequisites(dag, digest, args.wave)
+                context.require_current_initiation(args.wave, digest)
             designs = wave["designs"]
             if existing is None and explicit_designs is not None and explicit_designs != designs:
                 raise StateError("--designs does not match the approved wave definition")
@@ -91,6 +113,15 @@ def update_status(args: argparse.Namespace) -> dict:
                 raise StateError(f"Cannot resume wave-{args.wave} without matching DAG state")
             data["designs"] = designs
             data["dag_digest"] = digest
+
+        if args.status == "complete" and context.run_id is not None:
+            result = named_provenance_module().validate_named_provenance(
+                context, dag, digest, wave_number=args.wave,
+            )
+            if result.get("verdict") != "COMPLETE":
+                details = result.get("errors") or result.get("details") or []
+                raise StateError(f"Named wave provenance is incomplete: {json.dumps(details)}")
+            data["provenance_verified"] = True
 
         now = datetime.now(timezone.utc).isoformat()
         data["status"] = args.status
@@ -148,11 +179,12 @@ def main():
         default=None,
         help="Blocker description (when transitioning to blocked)",
     )
+    parser.add_argument("--run", help="Named workflow run")
 
     args = parser.parse_args()
     try:
         print(json.dumps(update_status(args)))
-    except (StateError, OSError) as error:
+    except (StateError, OSError, RuntimeError, UnicodeError) as error:
         print(str(error), file=sys.stderr)
         raise SystemExit(1) from error
     except (KeyError, TypeError) as error:

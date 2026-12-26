@@ -16,8 +16,9 @@ import sys
 from pathlib import Path
 
 
-from dag_state import StateError, dag_digest, dag_path, read_object
+from dag_state import StateError, dag_digest, dag_path, project_lock, read_object
 from dag_validation import validate_dag
+from run_context import RunContext, protect_legacy_override
 
 
 def main():
@@ -29,16 +30,32 @@ def main():
         "--dag-file", type=Path, default=None,
         help="Path to dag.json (default: <project-root>/.state/dag.json)"
     )
+    parser.add_argument("--run", help="Named workflow run")
 
     args = parser.parse_args()
 
     dag_file = args.dag_file or dag_path(args.project_root)
     try:
-        dag = read_object(dag_file, "DAG file")
-        result = validate_dag(dag, args.project_root)
-        if result["verdict"] == "VALID":
-            result["digest"] = dag_digest(dag)
-    except (StateError, OSError) as error:
+        if args.run is not None:
+            if args.dag_file is not None:
+                raise StateError("--dag-file cannot override a named run's canonical DAG")
+            context = RunContext(args.project_root, args.run)
+            with project_lock(context.project_root):
+                dag, digest = context.load_plan(allow_complete=True)
+            result = {
+                "verdict": "VALID", "errors": [], "warnings": [], "run_id": context.run_id,
+                "wave_count": len(dag["waves"]), "total_designs": len(dag["scope"]["designs"]),
+                "digest": digest,
+            }
+        else:
+            protect_legacy_override(dag_file)
+            dag = read_object(dag_file, "DAG file")
+            if "run_id" in dag:
+                raise StateError("A named DAG must be validated with --run")
+            result = validate_dag(dag, args.project_root)
+            if result["verdict"] == "VALID":
+                result["digest"] = dag_digest(dag)
+    except (StateError, OSError, RuntimeError) as error:
         result = {"verdict": "INVALID", "errors": [str(error)], "warnings": []}
     print(json.dumps(result, indent=2))
 
