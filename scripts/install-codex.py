@@ -4,6 +4,8 @@
 import argparse
 import os
 from pathlib import Path
+from shutil import copymode
+from tempfile import NamedTemporaryFile
 
 
 def asset_paths(repo_root: Path) -> list[Path]:
@@ -15,6 +17,19 @@ def asset_paths(repo_root: Path) -> list[Path]:
             subdirectories.remove("__pycache__")
         files.extend(Path(directory) / name for name in names if name != ".DS_Store")
     return sorted(path.relative_to(repo_root) for path in files)
+
+
+def update_file(destination: Path, content: bytes) -> None:
+    """Replace an installed file after the new contents have been written."""
+    with NamedTemporaryFile(dir=destination.parent, delete=False) as output:
+        temporary = Path(output.name)
+        try:
+            output.write(content)
+            output.close()
+            copymode(destination, temporary)
+            temporary.replace(destination)
+        finally:
+            temporary.unlink(missing_ok=True)
 
 
 def main() -> None:
@@ -36,7 +51,7 @@ def main() -> None:
         print("Codex roles and skills are already available in this checkout.")
         return
 
-    additions = []
+    changes = []
     conflicts = set()
     for relative in asset_paths(repo_root):
         destination = target / relative
@@ -47,27 +62,32 @@ def main() -> None:
                 break
         else:
             content = (repo_root / relative).read_bytes()
-            if destination.is_symlink() or (
-                destination.exists()
-                and (not destination.is_file() or destination.read_bytes() != content)
-            ):
+            if destination.is_symlink() or (destination.exists() and not destination.is_file()):
                 conflicts.add(relative)
             elif not destination.exists():
-                additions.append((destination, content))
+                changes.append((destination, content, False))
+            elif destination.read_bytes() != content:
+                changes.append((destination, content, True))
 
     if conflicts:
         parser.exit(1, "Existing paths conflict with the Codex bundle:\n" + "".join(
             f"  {path}\n" for path in sorted(conflicts)
         ))
 
-    for destination, content in additions:
+    for destination, content, update in changes:
         if not args.dry_run:
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            with destination.open("xb") as output:
-                output.write(content)
-        action = "Would add" if args.dry_run else "Added"
+            if update:
+                update_file(destination, content)
+            else:
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                with destination.open("xb") as output:
+                    output.write(content)
+        if update:
+            action = "Would update" if args.dry_run else "Updated"
+        else:
+            action = "Would add" if args.dry_run else "Added"
         print(f"{action} {destination.relative_to(target)}")
-    if not additions:
+    if not changes:
         print("Codex roles and skills are already installed.")
 
 

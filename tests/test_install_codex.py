@@ -76,17 +76,39 @@ def test_global_install_codex_bundle(repo_root, tmp_path, monkeypatch, capsys):
     assert not (tmp_path / ".codex/config.toml").exists()
 
 
-def test_install_stops_before_copying_on_conflict(repo_root, tmp_path):
+def test_install_updates_existing_bundle_files(repo_root, tmp_path):
     coder_file = tmp_path / ".codex/agents/coder.toml"
     coder_file.parent.mkdir(parents=True)
-    coder_file.write_text('name = "custom-coder"\n')
+    old_content = 'name = "old-coder"\n'
+    coder_file.write_text(old_content)
+    unrelated_file = coder_file.with_name("local-role.toml")
+    unrelated_file.write_text('name = "local-role"\n')
+
+    preview = install(repo_root, tmp_path, "--dry-run")
+    assert preview.returncode == 0, preview.stderr
+    assert "Would update .codex/agents/coder.toml" in preview.stdout
+    assert coder_file.read_text() == old_content
+    assert not (tmp_path / ".agents").exists()
+
+    result = install(repo_root, tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    assert "Updated .codex/agents/coder.toml" in result.stdout
+    assert coder_file.read_bytes() == (repo_root / ".codex/agents/coder.toml").read_bytes()
+    assert unrelated_file.read_text() == 'name = "local-role"\n'
+    assert (tmp_path / ".agents/skills/graph-orchestrator/SKILL.md").is_file()
+
+
+def test_install_stops_before_writing_on_path_type_conflict(repo_root, tmp_path):
+    coder_path = tmp_path / ".codex/agents/coder.toml"
+    coder_path.mkdir(parents=True)
 
     result = install(repo_root, tmp_path)
 
     assert result.returncode == 1
     assert ".codex/agents/coder.toml" in result.stderr
-    assert coder_file.read_text() == 'name = "custom-coder"\n'
-    assert list(coder_file.parent.iterdir()) == [coder_file]
+    assert coder_path.is_dir()
+    assert list(coder_path.parent.iterdir()) == [coder_path]
     assert not (tmp_path / ".agents").exists()
 
 
