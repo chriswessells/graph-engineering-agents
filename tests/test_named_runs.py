@@ -470,6 +470,145 @@ def test_resume_uses_authoritative_progress_and_reports_next_internal_wave(proje
     assert resumed["run_status"] == "ready"
 
 
+def test_external_wait_requires_acknowledgement_and_current_initiation(project_root):
+    run = "external-wait"
+    approved_pair(project_root, "guide")
+    digest = plan(project_root, run, "guide")
+    approve(project_root, run, digest)
+    transition(project_root, run, "active")
+    description = "Await sign-in by the account holder"
+    success(
+        project_root, STATUS, run, "--wave", "1", "--status", "blocked",
+        "--blocker-type", "external-wait", "--blocker", description,
+    )
+
+    state = named_path(project_root, run)
+    status = state / "waves/1/status.json"
+    blocked = status.read_bytes()
+    record = json.loads(blocked)["blockers"][-1]
+    assert record["type"] == "external-wait"
+    assert record["description"] == description
+    assert record["blocked_at"]
+    assert record["resolved_at"] is None
+
+    resumed = success(project_root, PLAN, run)
+    assert resumed["next_wave"] is None
+    assert resumed["run_status"] == "blocked"
+    wave = resumed["wave_states"][0]
+    assert wave["status"] == "blocked"
+    assert wave["eligible"] is False
+    assert wave["reason"] == f"External wait: {description}"
+
+    activate = ("--wave", "1", "--status", "active")
+    diagnostic = failure(project_root, STATUS, run, *activate)
+    assert description in diagnostic
+    assert "--resolve-blocker" in diagnostic
+    assert status.read_bytes() == blocked
+
+    success(project_root, INITIATE, run, "--wave", "1")
+    initiation = state / "waves/1/initiation.md"
+    initiation.write_text(initiation.read_text().replace(digest, "0" * 64, 1))
+    assert "generate-wave-initiation.py" in failure(
+        project_root, STATUS, run, *activate, "--resolve-blocker",
+    )
+    assert status.read_bytes() == blocked
+
+    success(project_root, INITIATE, run, "--wave", "1")
+    result = success(project_root, STATUS, run, *activate, "--resolve-blocker")
+    active = json.loads(status.read_bytes())
+    assert active["status"] == "active"
+    assert active["blockers"][-1] == {**record, "resolved_at": result["timestamp"]}
+    resumed = success(project_root, PLAN, run)
+    assert resumed["run_status"] == "executing"
+    assert resumed["wave_states"][0]["reason"] is None
+
+
+def test_external_wait_keeps_an_independent_wave_eligible(project_root):
+    run = "independent-waves"
+    approved_pair(project_root, "first-doc")
+    approved_pair(project_root, "second-doc")
+    success(
+        project_root, PLAN, run,
+        "--spec", "first-doc", "--design", "design-first-doc",
+        "--spec", "second-doc", "--design", "design-second-doc",
+    )
+    dag_path = named_path(project_root, run) / "dag.json"
+    dag = json.loads(dag_path.read_bytes())
+    # The planner groups independent designs together. Split the draft before
+    # sealing it to exercise two independent entries in the resume queue.
+    first, second = dag["waves"][0]["designs"]
+    wave = {**dag["waves"][0], "parallelizable": False}
+    dag["waves"] = [
+        {**wave, "designs": [first]},
+        {
+            **wave,
+            "id": "wave-2",
+            "designs": [second],
+            "initiation_file": f".state/runs/{run}/waves/2/initiation.md",
+        },
+    ]
+    dag_path.write_text(json.dumps(dag))
+    digest = success(project_root, VALIDATE, run)["digest"]
+    approve(project_root, run, digest)
+    transition(project_root, run, "active")
+    success(
+        project_root, STATUS, run, "--wave", "1", "--status", "blocked",
+        "--blocker-type", "external-wait", "--blocker", "Await outside action",
+    )
+
+    resumed = success(project_root, PLAN, run)
+    assert resumed["run_status"] == "ready"
+    assert resumed["next_wave"] == 2
+    first_wave, second_wave = resumed["wave_states"]
+    assert first_wave["status"] == "blocked"
+    assert first_wave["eligible"] is False
+    assert second_wave["status"] == "pending"
+    assert second_wave["eligible"] is True
+
+
+def test_untyped_named_blocker_remains_retryable(project_root):
+    run = "retryable"
+    approved_pair(project_root, "guide")
+    approve(project_root, run, plan(project_root, run, "guide"))
+    transition(project_root, run, "active")
+    success(
+        project_root, STATUS, run, "--wave", "1", "--status", "blocked",
+        "--blocker", "Retry temporary failure",
+    )
+    status = named_path(project_root, run) / "waves/1/status.json"
+    blocked = status.read_bytes()
+    record = json.loads(blocked)["blockers"][-1]
+    assert "type" not in record
+    assert record["resolved_at"] is None
+
+    resumed = success(project_root, PLAN, run)
+    assert resumed["run_status"] == "ready"
+    assert resumed["next_wave"] == 1
+    assert resumed["wave_states"][0]["eligible"] is True
+    failure(project_root, STATUS, run, "--wave", "1", "--status", "active", "--resolve-blocker")
+    assert status.read_bytes() == blocked
+
+    transition(project_root, run, "active")
+    retried = json.loads(status.read_bytes())
+    assert retried["status"] == "active"
+    assert retried["blockers"][-1]["resolved_at"]
+
+
+@pytest.mark.parametrize("description", [(), ("--blocker", " \t ")], ids=["missing", "blank"])
+def test_external_wait_requires_a_nonblank_description(project_root, description):
+    run = "external-wait"
+    approved_pair(project_root, "guide")
+    approve(project_root, run, plan(project_root, run, "guide"))
+    transition(project_root, run, "active")
+    status = named_path(project_root, run) / "waves/1/status.json"
+    active = status.read_bytes()
+    assert "--blocker" in failure(
+        project_root, STATUS, run, "--wave", "1", "--status", "blocked",
+        "--blocker-type", "external-wait", *description,
+    )
+    assert status.read_bytes() == active
+
+
 def test_pending_wave_can_adopt_reapproved_plan(project_root):
     approved_pair(project_root, "guide")
     original_digest = plan(project_root, "docs", "guide")

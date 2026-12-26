@@ -199,6 +199,27 @@ This command reads the saved digest, `dag_status`, wave states, and current evid
 
 Resume also reports `approval_review_status`. `bound` includes the saved `approval_review` path and SHA-256, `not_approved` describes an unsealed plan, and `historical_unbound` identifies a named seal created before review binding. Historical seals remain valid under their original digest and stay unbound on identical retries. For an older unsealed draft, regenerate using its selectors, review the new digest, then run approval. Legacy invocations without a run ID keep the existing approval interface.
 
+### Wait for outside action
+
+When an active wave needs an outside action, such as an account holder signing in, record what must happen before the wave can continue.
+
+```bash
+run_step state-update/scripts/update-wave-status.py --wave 1 --status blocked \
+  --blocker-type external-wait --blocker 'Wait for the account holder to sign in'
+run_step dag-planner/scripts/generate-dag.py
+```
+
+In `wave_states`, the waiting wave has `status: blocked`, `eligible: false`, and a `reason` prefixed with `External wait:`. Resume skips it when selecting `next_wave` and can still select a ready independent wave. If no wave is active or eligible, `run_status` is `blocked` and `next_wave` is `null`.
+
+When the outside action is complete, rerun `generate-dag.py` to refresh the displayed wait. Confirm the current reason for the selected run and wave has been addressed before acknowledging it.
+
+```bash
+run_step state-update/scripts/update-wave-status.py --wave 1 --status active \
+  --resolve-blocker
+```
+
+The status command applies the existing readiness checks and records resolution when activation succeeds. Activation of a waiting wave requires this acknowledgement. Ordinary retryable blockers, including older records without a blocker type, can resume through the existing activation command when ready.
+
 ## Legacy runs and migration
 
 Omitting `--run` keeps checkout-wide discovery, `.state/dag.json`, `.state/waves/`, `.state/provenance.json`, and `docs/reviews/`. To continue a legacy run, use those commands without a run ID and retain its existing state and approvals. To move work into named execution, leave the legacy files in place, select the intended approved artifacts in a fresh named run, and record new approval and run-bound evidence. Historical state remains available through the legacy workflow.

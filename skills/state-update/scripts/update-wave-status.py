@@ -25,7 +25,10 @@ from dag_state import (
     require_wave_ready,
     wave_status_path,
 )
-from run_context import RunContext, named_provenance_module, protect_legacy_override
+from run_context import (
+    EXTERNAL_WAIT, RunContext, external_wait_reason, named_provenance_module,
+    protect_legacy_override,
+)
 
 VALID_TRANSITIONS = {
     "pending": {"active"},
@@ -64,9 +67,20 @@ def validate_transition(current: str, target: str) -> tuple[bool, str]:
     return True, ""
 
 
+def validate_blocker_options(args: argparse.Namespace) -> None:
+    if args.blocker_type == EXTERNAL_WAIT:
+        if args.run is None or args.status != "blocked":
+            raise StateError("--blocker-type external-wait requires --run and --status blocked")
+        if not args.blocker or not args.blocker.strip():
+            raise StateError("An external wait requires a nonblank --blocker description")
+    if args.resolve_blocker and (args.run is None or args.status != "active"):
+        raise StateError("--resolve-blocker requires --run and --status active")
+
+
 def update_status(args: argparse.Namespace) -> dict:
     if args.wave < 1:
         raise StateError("Wave number must be positive")
+    validate_blocker_options(args)
     context = RunContext(args.project_root, args.run)
     explicit_designs = args.designs.split(",") if args.designs else None
     with project_lock(context.project_root):
@@ -104,6 +118,11 @@ def update_status(args: argparse.Namespace) -> dict:
                 wave, digest = require_wave_ready(args.project_root, args.wave)
                 require_current_initiation(args.project_root, args.wave, digest)
             else:
+                reason = external_wait_reason(data)
+                if reason and not args.resolve_blocker:
+                    raise StateError(f"{reason}. Pass --resolve-blocker after confirming resolution.")
+                if args.resolve_blocker and reason is None:
+                    raise StateError(f"Wave-{args.wave} has no unresolved external wait")
                 context.check_prerequisites(dag, digest, args.wave)
                 context.require_current_initiation(args.wave, digest)
             designs = wave["designs"]
@@ -134,11 +153,14 @@ def update_status(args: argparse.Namespace) -> dict:
         elif args.status == "complete":
             data["completed_at"] = now
         elif args.status == "blocked":
-            data["blockers"].append({
+            blocker = {
                 "description": args.blocker or "Unspecified blocker",
                 "blocked_at": now,
                 "resolved_at": None,
-            })
+            }
+            if args.blocker_type == EXTERNAL_WAIT:
+                blocker["type"] = EXTERNAL_WAIT
+            data["blockers"].append(blocker)
         elif args.status == "escalated":
             data["iterations"] += 1
 
@@ -180,6 +202,14 @@ def main():
         help="Blocker description (when transitioning to blocked)",
     )
     parser.add_argument("--run", help="Named workflow run")
+    parser.add_argument(
+        "--blocker-type", choices=[EXTERNAL_WAIT],
+        help="Record an external wait when blocking a named wave",
+    )
+    parser.add_argument(
+        "--resolve-blocker", action="store_true",
+        help="Acknowledge resolution of an external wait when activating a named wave",
+    )
 
     args = parser.parse_args()
     try:
