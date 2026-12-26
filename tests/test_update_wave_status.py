@@ -7,7 +7,21 @@ from pathlib import Path
 
 import pytest
 
+from tests.test_validate_dag import approve_current_dag, create_design_file, write_dag
+
 SCRIPT = Path(__file__).parent.parent / "skills" / "state-update" / "scripts" / "update-wave-status.py"
+
+
+@pytest.fixture
+def project_root(project_root, sample_dag):
+    """Run status transition tests against a valid, approved execution plan."""
+    for wave in sample_dag["waves"]:
+        for design in wave["designs"]:
+            create_design_file(project_root, design)
+    sample_dag.update(status="draft", approved_at=None)
+    write_dag(project_root, sample_dag)
+    approve_current_dag(project_root)
+    return project_root
 
 
 def run_script(project_root, wave, status, designs=None, blocker=None):

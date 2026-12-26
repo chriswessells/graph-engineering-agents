@@ -14,7 +14,17 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-VALID_STATUSES = {"pending", "active", "complete", "blocked", "escalated"}
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "dag-planner" / "scripts"))
+from dag_state import (
+    WAVE_STATUSES,
+    StateError,
+    atomic_write,
+    project_lock,
+    read_wave_status,
+    require_current_initiation,
+    require_wave_ready,
+    wave_status_path,
+)
 
 VALID_TRANSITIONS = {
     "pending": {"active"},
@@ -23,14 +33,6 @@ VALID_TRANSITIONS = {
     "escalated": {"active", "complete"},
     "complete": set(),  # terminal state
 }
-
-
-def load_status(status_file: Path) -> dict:
-    """Load existing status or create default."""
-    if status_file.exists():
-        with open(status_file) as f:
-            return json.load(f)
-    return None
 
 
 def create_default_status(wave: int, designs: list[str] | None = None) -> dict:
@@ -48,9 +50,9 @@ def create_default_status(wave: int, designs: list[str] | None = None) -> dict:
 
 def validate_transition(current: str, target: str) -> tuple[bool, str]:
     """Check if a state transition is valid."""
-    if current not in VALID_STATUSES:
+    if current not in WAVE_STATUSES:
         return False, f"Unknown current status: {current}"
-    if target not in VALID_STATUSES:
+    if target not in WAVE_STATUSES:
         return False, f"Unknown target status: {target}"
     if target not in VALID_TRANSITIONS[current]:
         allowed = ", ".join(sorted(VALID_TRANSITIONS[current])) or "none (terminal)"
@@ -61,6 +63,65 @@ def validate_transition(current: str, target: str) -> tuple[bool, str]:
     return True, ""
 
 
+def update_status(args: argparse.Namespace) -> dict:
+    if args.wave < 1:
+        raise StateError("Wave number must be positive")
+    path = wave_status_path(args.project_root, args.wave)
+    explicit_designs = args.designs.split(",") if args.designs else None
+    with project_lock(args.project_root):
+        existing = read_wave_status(path, args.wave, allow_missing=True)
+        data = existing if existing is not None else create_default_status(args.wave, explicit_designs)
+        current = data["status"]
+
+        if existing is None and args.status == "pending":
+            atomic_write(path, json.dumps(data, indent=2))
+            return {"success": True, "status": "pending", "wave": args.wave}
+
+        valid, error_msg = validate_transition(current, args.status)
+        if not valid:
+            raise StateError(error_msg)
+
+        if args.status == "active":
+            wave, digest = require_wave_ready(args.project_root, args.wave)
+            require_current_initiation(args.project_root, args.wave, digest)
+            designs = wave["designs"]
+            if existing is None and explicit_designs is not None and explicit_designs != designs:
+                raise StateError("--designs does not match the approved wave definition")
+            if current != "pending" and data.get("dag_digest") != digest:
+                raise StateError(f"Cannot resume wave-{args.wave} without matching DAG state")
+            data["designs"] = designs
+            data["dag_digest"] = digest
+
+        now = datetime.now(timezone.utc).isoformat()
+        data["status"] = args.status
+        if args.status == "active" and current == "pending":
+            data["started_at"] = now
+        elif args.status == "active" and current in ("blocked", "escalated"):
+            data["iterations"] += 1
+            if current == "blocked" and data["blockers"]:
+                data["blockers"][-1]["resolved_at"] = now
+        elif args.status == "complete":
+            data["completed_at"] = now
+        elif args.status == "blocked":
+            data["blockers"].append({
+                "description": args.blocker or "Unspecified blocker",
+                "blocked_at": now,
+                "resolved_at": None,
+            })
+        elif args.status == "escalated":
+            data["iterations"] += 1
+
+        atomic_write(path, json.dumps(data, indent=2))
+
+    return {
+        "success": True,
+        "wave": args.wave,
+        "previous_status": current,
+        "new_status": args.status,
+        "timestamp": now,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Update wave status with transition validation"
@@ -69,7 +130,7 @@ def main():
     parser.add_argument(
         "--status",
         required=True,
-        choices=sorted(VALID_STATUSES),
+        choices=sorted(WAVE_STATUSES),
         help="Target status",
     )
     parser.add_argument(
@@ -89,78 +150,14 @@ def main():
     )
 
     args = parser.parse_args()
-
-    wave_dir = args.project_root / ".state" / "waves" / str(args.wave)
-    status_file = wave_dir / "status.json"
-
-    # Load or create status
-    status_data = load_status(status_file)
-
-    if status_data is None:
-        # First time — create with pending status
-        designs = args.designs.split(",") if args.designs else []
-        status_data = create_default_status(args.wave, designs)
-
-        # If target is pending, just write the default
-        if args.status == "pending":
-            wave_dir.mkdir(parents=True, exist_ok=True)
-            with open(status_file, "w") as f:
-                json.dump(status_data, f, indent=2)
-            print(json.dumps({"success": True, "status": "pending", "wave": args.wave}))
-            sys.exit(0)
-
-        # Otherwise validate transition from pending
-        current_status = "pending"
-    else:
-        current_status = status_data["status"]
-
-    # Validate transition
-    valid, error_msg = validate_transition(current_status, args.status)
-    if not valid:
-        print(error_msg, file=sys.stderr)
-        sys.exit(1)
-
-    # Apply transition
-    now = datetime.now(timezone.utc).isoformat()
-    status_data["status"] = args.status
-
-    if args.status == "active" and current_status == "pending":
-        status_data["started_at"] = now
-    elif args.status == "active" and current_status in ("blocked", "escalated"):
-        # Resuming — increment iteration count
-        status_data["iterations"] += 1
-        if current_status == "blocked" and status_data["blockers"]:
-            # Clear the last blocker on resume
-            status_data["blockers"][-1]["resolved_at"] = now
-    elif args.status == "complete":
-        status_data["completed_at"] = now
-    elif args.status == "blocked":
-        blocker_entry = {
-            "description": args.blocker or "Unspecified blocker",
-            "blocked_at": now,
-            "resolved_at": None,
-        }
-        status_data["blockers"].append(blocker_entry)
-    elif args.status == "escalated":
-        status_data["iterations"] += 1
-
-    # Write updated status
-    wave_dir.mkdir(parents=True, exist_ok=True)
-    with open(status_file, "w") as f:
-        json.dump(status_data, f, indent=2)
-
-    print(
-        json.dumps(
-            {
-                "success": True,
-                "wave": args.wave,
-                "previous_status": current_status,
-                "new_status": args.status,
-                "timestamp": now,
-            }
-        )
-    )
-    sys.exit(0)
+    try:
+        print(json.dumps(update_status(args)))
+    except (StateError, OSError) as error:
+        print(str(error), file=sys.stderr)
+        raise SystemExit(1) from error
+    except (KeyError, TypeError) as error:
+        print(f"Invalid wave status: {error}", file=sys.stderr)
+        raise SystemExit(1) from error
 
 
 if __name__ == "__main__":

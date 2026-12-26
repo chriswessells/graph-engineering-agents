@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 SCRIPT = Path(__file__).parent.parent / "skills" / "dag-planner" / "scripts" / "validate-dag.py"
+APPROVE_SCRIPT = SCRIPT.with_name("approve-dag.py")
 
 
 def run_script(project_root, dag_file=None):
@@ -21,6 +22,25 @@ def run_script(project_root, dag_file=None):
     except json.JSONDecodeError:
         output = {"raw_stdout": result.stdout, "raw_stderr": result.stderr}
     return result.returncode, output
+
+
+def run_approval(project_root, digest):
+    """Record approval through the same CLI used in production."""
+    return subprocess.run(
+        [
+            sys.executable, str(APPROVE_SCRIPT), "--project-root", str(project_root),
+            "--expected-digest", digest,
+        ],
+        capture_output=True, text=True,
+    )
+
+
+def approve_current_dag(project_root):
+    rc, output = run_script(project_root)
+    assert rc == 0, output
+    result = run_approval(project_root, output["digest"])
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    return output["digest"]
 
 
 def write_dag(project_root, dag):

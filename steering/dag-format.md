@@ -18,6 +18,7 @@ Schema and rules for the execution DAG that drives wave-based development.
   "status": "draft | in-review | approved | executing | complete",
   "created_at": "<ISO-8601 UTC>",
   "approved_at": "<ISO-8601 UTC or null>",
+  "approval_digest": "<digest recorded at approval>",
   "waves": [
     {
       "id": "wave-<n>",
@@ -36,12 +37,14 @@ Schema and rules for the execution DAG that drives wave-based development.
 }
 ```
 
+Draft plans omit `approval_digest` until approval is recorded.
+
 ---
 
 ## Wave Rules
 
 1. **Wave numbering** is sequential starting at 1: `wave-1`, `wave-2`, etc.
-2. **Dependencies** reference other wave IDs. A wave cannot start until all dependencies are `complete`.
+2. **Dependencies** reference other wave IDs. Initiation and activation require the target wave to be declared in an `approved` or `executing` DAG whose current digest matches `approval_digest`. Every dependency must have a matching wave identity, `complete` status, and matching `dag_digest` in its `.state/waves/<n>/status.json`. Those files are authoritative for progress.
 3. **Parallel execution:** Waves without mutual dependencies CAN run simultaneously. The orchestrator may issue multiple crew calls for independent waves.
 4. **Blocked waves:** If a wave is blocked (escalated, waiting on human), independent later waves continue. Only dependent waves wait.
 5. **Design grouping:** Designs in the same wave should be independent of each other (can be implemented in parallel within the wave).
@@ -85,7 +88,7 @@ The `validate-dag.py` script checks:
 4. **Wave ordering respects dependencies** — If wave-2 depends on wave-1, wave-1's index is lower
 5. **No orphan designs** — Every approved design appears in exactly one wave
 6. **At least one wave** — DAG cannot be empty
-7. **Initiation files referenced** — Path format is correct (existence checked at execution time)
+7. **Initiation files referenced** — Path format is correct
 
 ---
 
@@ -93,11 +96,15 @@ The `validate-dag.py` script checks:
 
 1. **draft** — Orchestrator creates initial DAG from approved designs
 2. **in-review** — Adversarial-architect reviewing for correctness
-3. **approved** — No critical/high issues; DAG is frozen
+3. **approved** — Orchestrator uses `approve-dag.py --project-root <path> --expected-digest <reviewed-digest>` after architect review clears critical and high findings
 4. **executing** — At least one wave is active
 5. **complete** — All waves are complete
 
-Once approved, the DAG structure is frozen. Wave statuses update during execution, but the wave definitions (designs, dependencies) do not change. If a structural change is needed, the DAG must be re-reviewed.
+`validate-dag.py` reports the structural `digest` for a valid plan. The architect reviews that plan and records the digest with the approval verdict. `approve-dag.py` checks the reviewed digest against `.state/dag.json` and records `approval_digest` and `approved_at`. The digest covers the plan except for top-level `status`, `approved_at`, `approval_digest`, and per-wave `status`. Each activated wave records that digest as `dag_digest` in its status file.
+
+Before execution, prepare and re-review any changed plan before recording fresh approval. An unstarted legacy plan can be reviewed and approved in place. After any wave has started, preserve its run state and use a separate project root with fresh state for changed plans or progressed legacy plans without a verifiable DAG digest.
+
+The wave handoff records the approved plan's `dag_digest` in `initiation.md` frontmatter. Activation can proceed without a handoff. When one exists, regenerate it before activation if it lacks the current digest.
 
 ---
 
@@ -111,6 +118,8 @@ The `generate-dag.py` script creates a DAG by:
 4. Ordering waves by dependency chain depth (deepest dependencies first)
 5. Setting all wave statuses to `pending`
 6. Writing initial `dag.json`
+
+Use `--output` to write a candidate plan to a separate path. Destinations that resolve to another run's canonical DAG or to canonical wave artifacts are rejected.
 
 ---
 
