@@ -59,6 +59,12 @@ Location: `.state/provenance.json` in legacy mode and `.state/runs/<id>/provenan
 
 Named provenance includes `run_id`, `dag_digest`, and `external_dependencies`. Its AC index comes from the selected specs in the approved named plan. Each declared deliverable path must appear in the associated wave changelist and resolve to a file inside the checkout. Validation compares the canonical provenance with current run evidence, including passing test files and structured review approval, before the status script records `provenance_verified: true` on completion.
 
+Each accepted named quality or review link includes its `snapshot_id` and exact `report_digest`. The snapshot binds the report to the wave identity, approved plan, and checkout-relative paths and contents of declared deliverables, implementation files, and applicable tests. Capture before the work starts, then register the staged report after the checks. Review captures also bind the role and numeric iteration. The receipt proves which exact report bytes were registered for the capture.
+
+Named validation checks the registered reports independently against current files and reports changed, added, removed, or invalid paths. A missing snapshot or receipt leaves that evidence unverified. Rebuilding provenance uses the existing registrations. Restore current evidence by capturing and running the checks again and registering the fresh reports before rebuilding. Legacy invocations without `--run` retain the existing report format and validation.
+
+Refreshing a completed wave preserves its terminal status and timestamp. The run archives previous provenance at `evidence/archive/provenance/<digest>.json` and previous quality results at `waves/<n>/evidence/archive/test-results/<digest>.json`. Numbered review files retain their original paths. Archive names identify the exact saved bytes. Snapshots and receipts remain available under `waves/<n>/evidence/`.
+
 ---
 
 ## What Counts as Evidence

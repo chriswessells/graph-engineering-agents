@@ -20,7 +20,9 @@ For a focused request, delegate the relevant step without starting a full DAG.
 For issue-scoped runs, keep the checkout as the artifact root and follow the
 [named-run workflow](../dag-planner/named-runs.md). Carry the same `--run <id>`
 on every workflow command. Give implementation, quality, and review agents the
-run ID, approved DAG digest, wave number, and their canonical evidence paths.
+run ID, approved DAG digest, and wave number. Give the coder the canonical
+changelist path and give quality and review agents their own capture and staged
+report path.
 
 ## Technical workflow
 
@@ -58,10 +60,17 @@ run ID, approved DAG digest, wave number, and their canonical evidence paths.
   initiation, status transitions, append-only review logs, and provenance.
   Follow the linked conventions for artifacts without a dedicated script.
   Serialize writes to shared state, including when agents finish in parallel.
-- For each named wave, use `.state/runs/<run>/waves/<n>/` for its changelist
-  and `test-results.json`, and `.state/runs/<run>/reviews/` for structured
-  wave reviews. Include `run_id`, `dag_digest`, and `wave` in each record.
-  Use the usual wave/role/iteration filenames and structured verdict.
+- For each named wave, update the changelist under `.state/runs/<run>/waves/<n>/`
+  with declared deliverables and implementation files. Prepare the applicable
+  tests, then use `record-evidence.py` to capture the wave and test files before
+  each quality check and review. For review captures, set the role and the next
+  iteration before the review starts. Have agents include the captured `run_id`, `dag_digest`,
+  `wave`, and `snapshot_id` in staged reports, plus the captured role and
+  iteration in review frontmatter. Register the actual quality and review
+  reports separately before building provenance.
+- To refresh a completed named wave or verify older unregistered named evidence,
+  capture the current files, rerun checks and review, register the new reports,
+  then rebuild and validate. Keep the historical completion status in place.
 - For each legacy wave, write its changelist and `test-results.json` under
   `.state/waves/<n>/`. Record actual test files and use `result: "pass"` in the
   JSON only when the quality verdict is `PASS`. Put wave approvals in

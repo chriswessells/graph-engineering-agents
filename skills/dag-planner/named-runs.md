@@ -56,21 +56,44 @@ run_step state-update/scripts/append-review-log.py --wave 1 --iteration 1 \
   --agent adversarial-pe --severity medium --finding '<actual review finding>'
 ```
 
-Pass `run_id`, `wave`, and approved `dag_digest` to the agents. Use those fields in the changelist and structured review frontmatter and in the test-results JSON. The scripts populate identity fields for the initiation, status, and review log.
+Write the wave's changelist at `.state/runs/issue-12/waves/1/changelist.md`. Keep the normal changelist fields and include `run_id`, numeric `wave`, and the approved `dag_digest` in frontmatter. List actual implementation files and all declared deliverables in backticks, such as `` `README.md` `` and `` `docs/session-restoration-handoff.md` ``.
 
-- **Changelist** at `.state/runs/issue-12/waves/1/changelist.md`. Keep the normal changelist fields and add the run identity in frontmatter. List actual implementation paths in backticks under the file list. Include each declared deliverable, for example `` `README.md` `` and `` `docs/session-restoration-handoff.md` ``.
-- **Structured review** at `.state/runs/issue-12/reviews/wave-1-pe-1.md` or `wave-1-arch-1.md`. Add `run_id: issue-12`, `wave: 1`, and `dag_digest: <reviewed-digest>` to the normal frontmatter. Include the review verdict section and actual `**Verdict:**` field. The latest iteration for each role determines its approval evidence.
-- **Test results** at `.state/runs/issue-12/waves/1/test-results.json`. Use actual test files relative to the checkout and record `pass` only after a passing quality verdict.
+Prepare the applicable test files, then capture the wave's files separately before quality checks and review begin. Use `--test-file` for every applicable test file. For a review, capture both the role and the numeric iteration. Choose a higher iteration than every published review for that role.
+
+```bash
+run_step provenance-builder/scripts/record-evidence.py --wave 1 \
+  capture --test-file tests/test_session_guide.py
+run_step provenance-builder/scripts/record-evidence.py --wave 1 \
+  capture --test-file tests/test_session_guide.py \
+  --review-role pe --review-iteration 1
+```
+
+Give each agent its capture output. Stage actual reports at checkout-relative paths, such as `staged-quality.json` and `staged-review.md`, distinct from their canonical locations. Use the fields returned by the appropriate capture. Record `pass` only after a passing quality verdict.
 
 ```json
 {
   "run_id": "issue-12",
   "wave": 1,
   "dag_digest": "<reviewed-digest>",
+  "snapshot_id": "<quality-snapshot>",
   "result": "pass",
   "test_files": ["tests/test_session_guide.py"]
 }
 ```
+
+In the staged Markdown review, include `run_id`, numeric `wave`, `dag_digest`, `snapshot_id`, `review_role`, and numeric `review_iteration` in the frontmatter. Use the review's own snapshot ID and the usual review verdict section with its actual `**Verdict:**` field.
+
+After the checks finish, set the snapshot variables from their respective capture outputs and register each report:
+
+```bash
+run_step provenance-builder/scripts/record-evidence.py --wave 1 \
+  record-tests --snapshot "$QUALITY_SNAPSHOT" --report staged-quality.json
+run_step provenance-builder/scripts/record-evidence.py --wave 1 \
+  record-review --snapshot "$REVIEW_SNAPSHOT" --role pe --iteration 1 \
+  --report staged-review.md
+```
+
+Registration verifies the captured file set and contents, then publishes the reports to `.state/runs/issue-12/waves/1/test-results.json` and `.state/runs/issue-12/reviews/wave-1-pe-1.md`. Keep covered files stable while agents check them. If registration reports changed paths, capture the current files and rerun the affected checks before recording fresh evidence. The latest review iteration for each role determines its approval evidence.
 
 Build the run's provenance and validate the active wave before recording completion:
 
@@ -85,6 +108,12 @@ The provenance file is `.state/runs/issue-12/provenance.json`. Completion checks
 ```bash
 run_step provenance-builder/scripts/validate-provenance.py
 ```
+
+### Refresh and recover completed evidence
+
+Current validation reports stale paths when covered files change and reports earlier named records without content registration as unverified. While those gaps remain, a provenance rebuild records them and preserves prior reports and captures. To refresh a completed wave, capture the current files, rerun quality and review with a new review iteration, register both reports, rebuild provenance, and validate again. Its recorded terminal status and completion timestamp stay in place.
+
+Look in `.state/runs/issue-12/evidence/archive/provenance/` for earlier provenance and `.state/runs/issue-12/waves/1/evidence/archive/test-results/` for replaced quality reports. Each archive filename is the SHA-256 digest of the exact saved file bytes. A bound provenance row's `report_digest` locates the corresponding test report. The original review path locates its numbered review. Receipts under `waves/1/evidence/registrations/` link registered reports to captures under `waves/1/evidence/snapshots/` within the run. Inspect the archived JSON to locate earlier path-only evidence.
 
 ## Resume an existing run
 

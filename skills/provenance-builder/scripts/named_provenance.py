@@ -14,6 +14,7 @@ from run_context import (
     protect_legacy_override,
     read_markdown_fields,
 )
+from named_evidence import parse_evidence_json, read_registered_report, read_wave_changelist
 
 
 def reject_named_evidence(record: object, path: Path) -> None:
@@ -277,17 +278,17 @@ def _collect_evidence(
             continue
         status = context.wave_status(number, digest, allow_missing=True)
         state = status["status"] if status is not None else "pending"
-        changelist_path = context.wave_file(number, "changelist.md")
-        changelist = _read_bound_markdown(context, changelist_path, number, digest)
-        changed_paths = set(re.findall(r"\x60([^\x60\r\n]+)\x60", changelist or ""))
-        source_paths = {path for path in changed_paths if path.startswith(("src/", "infra/"))}
-        tests, test_gaps = _read_tests(context, number, digest)
-        reviews = _read_reviews(context, number, digest)
+        changed_paths, source_paths = read_wave_changelist(context, dag, digest, number)
+        tests, test_gaps, test_paths, test_binding = _read_tests(context, dag, number, digest)
+        reviews, review_gaps, evidence = _read_reviews(context, dag, number, digest, test_paths)
+        if test_binding is not None:
+            evidence["tests"] = test_binding
         review_iterations += len(context.read_review_log(number, digest))
         wave_gaps = test_gaps.copy()
         if state == "pending":
             wave_gaps.append(f"wave-{number} execution has not started")
         if not any(reviews.values()):
+            wave_gaps.extend(review_gaps)
             wave_gaps.append("no review approvals recorded")
 
         for design_id in wave["designs"]:
@@ -302,31 +303,29 @@ def _collect_evidence(
                     "implementation": {"wave": wave["id"], "files": files, "commit": None},
                     "tests": tests,
                     "reviews": reviews,
+                    "evidence": evidence,
                     "status": "partial" if gaps else "satisfied",
                     "gaps": gaps,
                 })
     return criteria, review_iterations
 
 
-def _read_bound_markdown(
-    context: RunContext, path: Path, number: int, digest: str
-) -> str | None:
-    context.check_state_path(path)
+def _read_report_bytes(context: RunContext, path: Path) -> bytes | None:
+    path = context.check_state_path(path)
     if path.exists() and not path.is_file():
         raise StateError(f"Evidence is not a regular file: {path}")
     try:
-        text = path.read_text(encoding="utf-8")
+        return path.read_bytes()
     except FileNotFoundError:
         return None
-    except UnicodeError as error:
-        raise StateError(f"Invalid text in {path}: {error}") from error
-    fields = read_markdown_fields(text, str(path))
-    context.require_binding(fields, number, digest, str(path), markdown=True)
-    return text
 
 
-def _read_reviews(context: RunContext, number: int, digest: str) -> dict[str, str | None]:
+def _read_reviews(
+    context: RunContext, dag: dict, number: int, digest: str, test_paths: list[str]
+) -> tuple[dict[str, str | None], list[str], dict[str, dict]]:
     approvals = {"pe_approved": None, "arch_approved": None}
+    gaps = []
+    bindings = {}
     reviews_dir = context.reviews_dir
     context.check_state_path(reviews_dir, directory=True)
     for role in ("pe", "arch"):
@@ -336,21 +335,44 @@ def _read_reviews(context: RunContext, number: int, digest: str) -> dict[str, st
             match = pattern.fullmatch(path.name)
             if match is None:
                 continue
-            text = _read_bound_markdown(context, path, number, digest)
+            report_bytes = _read_report_bytes(context, path)
+            if report_bytes is None:
+                continue
+            try:
+                text = report_bytes.decode("utf-8")
+            except UnicodeError as error:
+                raise StateError(f"Invalid text in {path}: {error}") from error
+            fields = read_markdown_fields(text, str(path))
+            context.require_binding(fields, number, digest, str(path), markdown=True)
             iteration = int(match[1])
-            if text is not None and (latest is None or iteration > latest[0]):
-                latest = (iteration, path, text)
-        if latest is not None and has_approved_verdict(latest[2]):
-            approvals[f"{role}_approved"] = latest[1].relative_to(context.project_root).as_posix()
-    return approvals
+            if latest is None or iteration > latest[0]:
+                latest = (iteration, path, text, report_bytes)
+        if latest is None:
+            continue
+        iteration, path, text, report_bytes = latest
+        if not has_approved_verdict(text):
+            gaps.append(f"wave-{number} {role} review iteration {iteration} has no APPROVED verdict")
+            continue
+        binding, diagnostics = read_registered_report(
+            context, dag, digest, number, path, report_bytes,
+            test_paths=test_paths, role=role, iteration=iteration,
+        )
+        gaps.extend(diagnostics)
+        if binding is not None:
+            approvals[f"{role}_approved"] = path.relative_to(context.project_root).as_posix()
+            bindings[role] = binding
+    return approvals, gaps, bindings
 
 
-def _read_tests(context: RunContext, number: int, digest: str) -> tuple[dict, list[str]]:
+def _read_tests(
+    context: RunContext, dag: dict, number: int, digest: str
+) -> tuple[dict, list[str], list[str], dict | None]:
     path = context.wave_file(number, "test-results.json")
-    report = context.read_state(path, "test results", allow_missing=True)
-    if report is not None:
+    report_bytes = _read_report_bytes(context, path)
+    report = {}
+    if report_bytes is not None:
+        report = parse_evidence_json(report_bytes, str(path))
         context.require_binding(report, number, digest, str(path))
-    report = report or {}
     raw_paths = report.get("test_files", [])
     result = report.get("result", "pending")
     if not isinstance(raw_paths, list) or not all(isinstance(value, str) for value in raw_paths):
@@ -362,7 +384,13 @@ def _read_tests(context: RunContext, number: int, digest: str) -> tuple[dict, li
         gaps.append("no test files listed")
     if result != "pass":
         gaps.append(f"tests not passing (result: {result})")
-    return {"files": files, "result": result, "coverage": None}, gaps
+    binding = None
+    if report_bytes is not None and result == "pass":
+        binding, diagnostics = read_registered_report(
+            context, dag, digest, number, path, report_bytes, test_paths=raw_paths,
+        )
+        gaps.extend(diagnostics)
+    return {"files": files, "result": result, "coverage": None}, gaps, raw_paths, binding
 
 
 def _implementation(

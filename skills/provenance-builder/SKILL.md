@@ -19,6 +19,49 @@ Assembles and validates evidence chains that prove acceptance criteria are satis
 Set `SKILL_DIR` to the directory containing this `SKILL.md` before running
 these commands. Run them from the target project root.
 
+### Capture and Register Named-Wave Evidence
+
+For a named wave that has started, update its changelist to include the
+implementation files and every declared deliverable. Prepare the applicable
+test files, then capture before quality checks or review begin. Repeat
+`--test-file` for all applicable test paths relative to the checkout. For
+reviews, choose a role (`pe` or `arch`) and an iteration higher than every
+published review for that role.
+
+```bash
+python3 "$SKILL_DIR/scripts/record-evidence.py" \
+  --project-root "$CHECKOUT" --run "$RUN_ID" --wave 1 \
+  capture --test-file tests/test_session_guide.py
+
+python3 "$SKILL_DIR/scripts/record-evidence.py" \
+  --project-root "$CHECKOUT" --run "$RUN_ID" --wave 1 \
+  capture --test-file tests/test_session_guide.py \
+  --review-role pe --review-iteration 1
+```
+
+Give each agent its separate capture. Stage its actual report at a checkout-relative
+path outside the canonical evidence locations. The quality JSON and review Markdown
+frontmatter both carry the returned `run_id`, numeric `wave`, `dag_digest`, and
+`snapshot_id`. Quality JSON also carries the actual `result` and `test_files`.
+Review frontmatter also carries `review_role` and numeric `review_iteration`, and
+the Markdown body carries the structured verdict. Register the reports separately:
+
+```bash
+python3 "$SKILL_DIR/scripts/record-evidence.py" \
+  --project-root "$CHECKOUT" --run "$RUN_ID" --wave 1 \
+  record-tests --snapshot "$QUALITY_SNAPSHOT" --report staged-quality.json
+
+python3 "$SKILL_DIR/scripts/record-evidence.py" \
+  --project-root "$CHECKOUT" --run "$RUN_ID" --wave 1 \
+  record-review --snapshot "$REVIEW_SNAPSHOT" --role pe --iteration 1 \
+  --report staged-review.md
+```
+
+Set the snapshot variables from the corresponding capture outputs. Keep covered
+files stable during checks and review. Registration rechecks live scope and bytes
+before it publishes the report. If the scope or a covered file changes, capture
+the current files and rerun the affected checks or review before registering.
+
 ### Build Provenance
 
 Scans the project directory and assembles `provenance.json`:
@@ -72,8 +115,11 @@ python3 "$SKILL_DIR/scripts/validate-provenance.py" \
 **Wave filtering:** Use `--wave <n>` to validate only ACs from a specific wave.
 
 Named validation checks the expected acceptance criteria and compares the
-recorded evidence with current files for the requested wave or run. Use the
-canonical provenance file with `--run`; `--provenance-file` is a legacy option.
+registered quality and review snapshots independently with current files for
+the requested wave or run. A stale report identifies affected paths. Older
+named reports without content registration are unverified. Capture, rerun, and
+register fresh evidence before rebuilding and validating. Rebuilds preserve
+the existing report bindings. The `--provenance-file` option applies to legacy mode.
 
 ## Evidence Chain
 
@@ -88,5 +134,8 @@ AC defined in spec (file exists)
 ## Rules
 
 - Provenance is assembled, never manually edited
-- Once built for a completed wave, that wave's entries are immutable
+- A completed named wave can refresh its live provenance without changing its
+  status or completion timestamp. Prior canonical provenance and test reports
+  are recoverable from the [named-run archives](../dag-planner/named-runs.md#refresh-and-recover-completed-evidence).
+  Numbered reviews preserve their original paths.
 - See `steering/provenance-rules.md` for the full schema and rules
