@@ -286,6 +286,8 @@ class RunContext:
         if requirements_by_spec:
             check_declared_observations(self, dag, requirements_by_spec)
 
+        if "require_current_prerequisites" in dag and dag["require_current_prerequisites"] is not True:
+            raise StateError("Named DAG require_current_prerequisites must be true when specified")
         references = dag.get("external_dependencies")
         if not isinstance(references, list):
             raise StateError("Invalid cross-run prerequisites")
@@ -389,26 +391,66 @@ class RunContext:
             raise StateError(f"Invalid review log {path}: {error}") from error
         return records
 
-    def check_prerequisites(self, dag: dict, digest: str, wave_number: int) -> None:
+    def inspect_external_prerequisites(self, dag: dict, *, check_current: bool = True) -> list[dict]:
+        """Report pinned historical completion and, separately, current proof."""
+        return [
+            self._inspect_external_prerequisite(reference, check_current=check_current)
+            for reference in dag["external_dependencies"]
+        ]
+
+    def _inspect_external_prerequisite(self, reference: dict, *, check_current: bool) -> dict:
+        report = {
+            **reference, "historical_status": "invalid", "evidence_status": "not_checked",
+            "reason": None,
+        }
+        number = reference["wave"]
+        try:
+            source = RunContext(self.project_root, reference["run_id"])
+            prior_plan, prior_digest = source.load_plan(require_approval=True, allow_complete=True)
+            if prior_digest != reference["dag_digest"]:
+                raise StateError("approved DAG digest does not match the reference")
+            source.wave(prior_plan, number)
+            status = source.wave_status(number, prior_digest, allow_missing=True)
+            if status is None or status["status"] != "complete":
+                raise StateError("wave is not complete")
+        except (StateError, OSError, RuntimeError) as error:
+            return {**report, "reason": str(error)}
+
+        report["historical_status"] = "accepted"
+        if not check_current:
+            return report
+        try:
+            verdict = named_provenance_module().validate_named_provenance(
+                source, prior_plan, prior_digest, wave_number=number,
+            )
+        except (ValueError, OSError, RuntimeError) as error:
+            return {**report, "evidence_status": "not_current", "reason": str(error)}
+        if verdict["verdict"] == "COMPLETE":
+            return {**report, "evidence_status": "current"}
+
+        gaps = verdict.get("errors") or [
+            gap for detail in verdict.get("details", []) for gap in detail["gaps"]
+        ]
+        reason = gaps[0] if gaps else "canonical wave provenance is incomplete"
+        return {**report, "evidence_status": "not_current", "reason": reason}
+
+    def check_prerequisites(
+        self, dag: dict, digest: str, wave_number: int, *, external_statuses: list[dict] | None = None,
+    ) -> None:
         for predecessor in self.wave(dag, wave_number)["depends_on"]:
             number = int(predecessor.removeprefix("wave-"))
             previous = self.wave_status(number, digest, allow_missing=True)
             if previous is None or previous["status"] != "complete":
                 raise StateError(f"Prerequisite {self.run_id}:{predecessor} is not complete")
-        for reference in dag["external_dependencies"]:
-            source_id = reference["run_id"]
-            number = reference["wave"]
-            try:
-                source = RunContext(self.project_root, source_id)
-                prior_plan, prior_digest = source.load_plan(require_approval=True, allow_complete=True)
-                if prior_digest != reference["dag_digest"]:
-                    raise StateError("approved DAG digest does not match the reference")
-                source.wave(prior_plan, number)
-                status = source.wave_status(number, prior_digest, allow_missing=True)
-                if status is None or status["status"] != "complete":
-                    raise StateError("wave is not complete")
-            except StateError as error:
-                raise StateError(f"External prerequisite {source_id}:wave-{number}: {error}") from error
+        strict = dag.get("require_current_prerequisites", False)
+        if external_statuses is None:
+            external_statuses = self.inspect_external_prerequisites(dag, check_current=strict)
+        for report in external_statuses:
+            label = f"External prerequisite {report['run_id']}:wave-{report['wave']}"
+            if report["historical_status"] != "accepted":
+                raise StateError(f"{label}: {report['reason']}")
+            if strict and report["evidence_status"] != "current":
+                raise StateError(f"{label} requires current evidence: {report['reason']}")
 
     @staticmethod
     def wave(dag: dict, number: int) -> dict:

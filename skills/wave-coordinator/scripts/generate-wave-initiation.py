@@ -14,6 +14,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "dag-planner" / "sc
 from dag_state import StateError, atomic_write, project_lock, require_wave_ready, wave_initiation_path
 from run_context import RunContext, protect_legacy_override
 
+EVIDENCE_REFRESH_GUIDE = (
+    "https://github.com/chriswessells/graph-engineering-agents/blob/main/"
+    "skills/dag-planner/named-runs.md#refresh-and-recover-completed-evidence"
+)
+
 
 def load_lessons(project_root: Path) -> str:
     """Load lessons learned content."""
@@ -50,6 +55,20 @@ def get_prior_wave_lessons(context: RunContext, wave_num: int, digest: str) -> s
     return "\n".join(lessons) if lessons else "No critical/high findings from prior waves."
 
 
+def format_external_prerequisite(reference: dict) -> str:
+    pinned = (
+        f"- `{reference['run_id']}:{reference['wave']}` "
+        f"(pinned DAG digest `{reference['dag_digest']}`)"
+    )
+    if reference["evidence_status"] == "current":
+        return f"{pinned}\n  Current evidence verified."
+    reason = " ".join(reference["reason"].split()) if reference["reason"] else ""
+    return (
+        f"{pinned}\n  Historically accepted. Current evidence did not validate."
+        f" {reason}\n  [Refresh completed evidence]({EVIDENCE_REFRESH_GUIDE})."
+    )
+
+
 def generate_initiation(context: RunContext, wave_num: int) -> str:
     """Generate the initiation markdown content."""
     if context.run_id is None:
@@ -63,7 +82,8 @@ def generate_initiation(context: RunContext, wave_num: int) -> str:
         dag, digest = context.load_plan(require_approval=True)
         wave_data = context.wave(dag, wave_num)
         context.wave_status(wave_num, digest, allow_missing=True)
-        context.check_prerequisites(dag, digest, wave_num)
+        external_statuses = context.inspect_external_prerequisites(dag)
+        context.check_prerequisites(dag, digest, wave_num, external_statuses=external_statuses)
         lessons_path = context.check_state_path(context.state_dir / "lessons-learned.md")
         if lessons_path.exists() and not lessons_path.is_file():
             raise StateError(f"Lessons are not a regular file: {lessons_path}")
@@ -72,9 +92,7 @@ def generate_initiation(context: RunContext, wave_num: int) -> str:
         dependency_heading = "Same-run Wave Dependencies"
         empty_dependencies = "None."
         external_dependencies = "\n".join(
-            f"- `{reference['run_id']}:{reference['wave']}` "
-            f"(pinned DAG digest `{reference['dag_digest']}`)"
-            for reference in dag["external_dependencies"]
+            format_external_prerequisite(reference) for reference in external_statuses
         )
         external_section = f"\n\n### External Prerequisites\n{external_dependencies or 'None.'}"
     now = datetime.now(timezone.utc).isoformat()
