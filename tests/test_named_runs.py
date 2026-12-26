@@ -119,11 +119,14 @@ def test_named_doc_completion_and_resume_are_scoped(project_root):
     draft = success(project_root, PLAN, "new")
     assert draft["next_wave"] is None
     assert draft["dag_status"] == "draft"
+    assert draft["run_status"] == "awaiting_approval"
     assert draft["digest"] == new_digest
     approve(project_root, "new", new_digest)
     ready = success(project_root, PLAN, "new")
     assert ready["next_wave"] == 1
     assert ready["run_id"] == "new"
+    assert ready["run_status"] == "ready"
+    assert ready["wave_states"][0]["eligible"] is True
     success(project_root, INITIATE, "new", "--wave", "1")
     transition(project_root, "new", "active")
     success(
@@ -136,6 +139,9 @@ def test_named_doc_completion_and_resume_are_scoped(project_root):
     active_snapshot = snapshot(new_state)
     active = success(project_root, PLAN, "new", "--dry-run")
     assert active["next_wave"] is None
+    assert active["run_status"] == "executing"
+    assert active["dag_status"] == "approved"
+    assert active["digest"] == new_digest
     assert active["wave_states"][0]["status"] == "active"
     assert active["wave_states"][0]["evidence"]["verdict"] == "INCOMPLETE"
     assert snapshot(new_state) == active_snapshot
@@ -161,11 +167,16 @@ def test_named_doc_completion_and_resume_are_scoped(project_root):
     assert status.read_bytes() == original_status
     tests.write_bytes(passing_tests)
     transition(project_root, "new", "complete")
+    completed_snapshot = snapshot(new_state)
     completed = success(project_root, PLAN, "new")
     assert completed["next_wave"] is None
+    assert completed["run_status"] == "complete"
+    assert completed["dag_status"] == "approved"
+    assert completed["digest"] == new_digest
     assert completed["wave_states"][0]["status"] == "complete"
     assert completed["wave_states"][0]["evidence"]["verdict"] == "COMPLETE"
     assert json.loads(status.read_bytes())["provenance_verified"] is True
+    assert snapshot(new_state) == completed_snapshot
     assert snapshot(old_state) == old_snapshot
     assert legacy_evidence.read_text() == "historical legacy evidence"
 
@@ -241,6 +252,9 @@ def test_external_completed_prerequisite_is_pinned_and_excluded_from_local_prove
     initial = snapshot(local)
     blocked = success(project_root, PLAN, "local")
     assert blocked["next_wave"] is None
+    assert blocked["run_status"] == "blocked"
+    assert blocked["wave_states"][0]["status"] == "pending"
+    assert blocked["wave_states"][0]["eligible"] is False
     for script, args in [(INITIATE, ("--wave", "1")), (STATUS, ("--wave", "1", "--status", "active"))]:
         assert "source-run" in failure(project_root, script, "local", *args)
     assert snapshot(local) == initial
@@ -254,6 +268,12 @@ def test_external_completed_prerequisite_is_pinned_and_excluded_from_local_prove
     status = local / "waves/1/status.json"
     handoff = local / "waves/1/initiation.md"
     old_handoff = handoff.read_bytes()
+    handoff_sections = handoff.read_text()
+    assert "### Same-run Wave Dependencies\nNone." in handoff_sections
+    external_section = handoff_sections.split("### External Prerequisites\n", 1)[1].split("\n### ", 1)[0]
+    assert "`source-run:1`" in external_section
+    assert f"`{digest}`" in external_section
+    assert "this wave has no dependencies" not in handoff_sections
     source_status = named_path(project_root, "source-run") / "waves/1/status.json"
     original = source_status.read_bytes()
     forged = json.loads(original)
@@ -376,6 +396,7 @@ def test_resume_uses_authoritative_progress_and_reports_next_internal_wave(proje
     resumed = success(project_root, PLAN, "two-waves")
     assert [wave["status"] for wave in resumed["wave_states"]] == ["complete", "pending"]
     assert resumed["next_wave"] == 2
+    assert resumed["run_status"] == "ready"
 
 
 def test_pending_wave_can_adopt_reapproved_plan(project_root):
@@ -486,3 +507,55 @@ def test_legacy_provenance_rejects_named_evidence_alias(project_root, relative):
     assert not (project_root / ".state/provenance.json").exists()
     assert snapshot(named_state) == original
     assert alias.is_symlink()
+
+
+@pytest.mark.parametrize("defect", ["missing", "malformed", "foreign-digest", "stale-evidence"])
+def test_terminal_run_is_incomplete_without_valid_current_provenance(project_root, defect):
+    digest = complete_documentation(project_root, "docs", "guide")
+    state = named_path(project_root, "docs")
+    report = state / "provenance.json"
+    if defect == "missing":
+        report.unlink()
+    elif defect == "malformed":
+        report.write_text("{")
+    elif defect == "foreign-digest":
+        provenance = json.loads(report.read_bytes())
+        provenance["dag_digest"] = "0" * 64
+        report.write_text(json.dumps(provenance))
+    else:
+        quality = state / "waves/1/test-results.json"
+        tests = json.loads(quality.read_bytes())
+        tests["result"] = "fail"
+        quality.write_text(json.dumps(tests))
+    before_resume = snapshot(state)
+
+    resumed = success(project_root, PLAN, "docs")
+
+    assert resumed["run_status"] == "incomplete"
+    assert resumed["dag_status"] == "approved"
+    assert resumed["digest"] == digest
+    assert resumed["next_wave"] is None
+    assert resumed["wave_states"][0]["status"] == "complete"
+    assert resumed["wave_states"][0]["evidence"]["verdict"] == (
+        "INCOMPLETE" if defect == "stale-evidence" else "COMPLETE"
+    )
+    status = json.loads((state / "waves/1/status.json").read_bytes())
+    assert status["provenance_verified"] is True
+    assert snapshot(state) == before_resume
+
+
+def test_legacy_plan_and_handoff_keep_existing_output(project_root):
+    approved_pair(project_root, "guide")
+
+    draft = success(project_root, PLAN, None, "--dry-run")
+    assert draft["status"] == "draft"
+    assert "run_status" not in draft
+    success(project_root, PLAN, None)
+    digest = success(project_root, VALIDATE, None)["digest"]
+    approve(project_root, None, digest)
+    success(project_root, INITIATE, None, "--wave", "1")
+
+    handoff = (project_root / ".state/waves/1/initiation.md").read_text()
+    assert "### Dependencies from Prior Waves\nNone — this wave has no dependencies." in handoff
+    assert "### External Prerequisites" not in handoff
+    assert not (project_root / ".state/runs").exists()

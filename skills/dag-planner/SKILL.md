@@ -87,6 +87,8 @@ The script validates the current plan again and exits nonzero if its digest diff
 4. Execution begins → status: `executing`
 5. All waves complete → status: `complete`
 
+Named-run scripts can leave the saved plan status at `approved` throughout execution. To report execution or completion, read `run_status` in the read-only named resume output. See [named-run lifecycle states](named-runs.md#resume-an-existing-run) for the evidence requirements. Legacy mode retains its existing plan and output format.
+
 ## Rules
 
 - Initiation and activation accept `approved` or `executing` plans with a matching approval digest.

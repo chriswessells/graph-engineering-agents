@@ -56,6 +56,9 @@ def generate_initiation(context: RunContext, wave_num: int) -> str:
         wave_data, digest = require_wave_ready(context.project_root, wave_num)
         global_lessons = load_lessons(context.project_root)
         run_binding = ""
+        dependency_heading = "Dependencies from Prior Waves"
+        empty_dependencies = "None — this wave has no dependencies."
+        external_section = ""
     else:
         dag, digest = context.load_plan(require_approval=True)
         wave_data = context.wave(dag, wave_num)
@@ -66,11 +69,20 @@ def generate_initiation(context: RunContext, wave_num: int) -> str:
             raise StateError(f"Lessons are not a regular file: {lessons_path}")
         global_lessons = lessons_path.read_text().strip() if lessons_path.exists() else "No lessons from prior waves."
         run_binding = f"run_id: {context.run_id}\n"
+        dependency_heading = "Same-run Wave Dependencies"
+        empty_dependencies = "None."
+        external_dependencies = "\n".join(
+            f"- `{reference['run_id']}:{reference['wave']}` "
+            f"(pinned DAG digest `{reference['dag_digest']}`)"
+            for reference in dag["external_dependencies"]
+        )
+        external_section = f"\n\n### External Prerequisites\n{external_dependencies or 'None.'}"
     now = datetime.now(timezone.utc).isoformat()
     lessons_reference = (context.state_dir / "lessons-learned.md").relative_to(context.project_root)
 
     designs = wave_data.get("designs", [])
     depends_on = wave_data.get("depends_on", [])
+    local_dependencies = "\n".join(f"- {dependency}" for dependency in depends_on)
     
     # Build acceptance criteria list from designs
     ac_refs = []
@@ -99,8 +111,8 @@ created_at: {now}
 ### Approved Designs
 {chr(10).join(ac_refs)}
 
-### Dependencies from Prior Waves
-{"- " + chr(10).join("- " + d for d in depends_on) if depends_on else "None — this wave has no dependencies."}
+### {dependency_heading}
+{local_dependencies or empty_dependencies}{external_section}
 
 ### Lessons from Prior Waves
 {prior_lessons}

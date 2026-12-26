@@ -269,6 +269,25 @@ def generate_named_dag(context: RunContext, args: argparse.Namespace) -> dict:
     return dag
 
 
+def named_run_status(
+    context: RunContext, dag: dict, digest: str, sealed: bool,
+    states: list[dict], next_wave: int | None,
+) -> str:
+    if not sealed:
+        return "awaiting_approval"
+    # RunContext rejects terminal state without its verified provenance marker.
+    if all(wave["status"] == "complete" for wave in states):
+        try:
+            result = named_provenance_module().validate_named_provenance(context, dag, digest)
+        except StateError:
+            # A missing identity binding or invalid report cannot prove completion.
+            return "incomplete"
+        return "complete" if result["verdict"] == "COMPLETE" else "incomplete"
+    if any(wave["status"] == "active" for wave in states):
+        return "executing"
+    return "ready" if next_wave is not None else "blocked"
+
+
 def resume_named_run(context: RunContext) -> dict:
     dag, digest = context.load_plan(allow_complete=True)
     sealed = has_approval(dag, digest, allow_complete=True)
@@ -299,7 +318,9 @@ def resume_named_run(context: RunContext) -> dict:
         })
     return {
         "success": True, "run_id": context.run_id, "digest": digest,
-        "dag_status": dag["status"], "wave_states": states, "next_wave": next_wave,
+        "dag_status": dag["status"],
+        "run_status": named_run_status(context, dag, digest, sealed, states, next_wave),
+        "wave_states": states, "next_wave": next_wave,
     }
 
 
