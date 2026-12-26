@@ -13,6 +13,10 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "dag-planner" / "scripts"))
+from dag_state import StateError, atomic_write, project_lock
+from run_context import RunContext, protect_legacy_override
+
 VALID_SEVERITIES = {"critical", "high", "medium", "low"}
 VALID_AGENTS = {
     "adversarial-reviewer",
@@ -21,6 +25,26 @@ VALID_AGENTS = {
     "quality",
 }
 VALID_STATUSES = {"open", "resolved", "accepted_risk", "wont_fix"}
+
+
+def append_entry(path: Path, entry: dict) -> None:
+    """Publish the append without mutating any existing hard-link aliases."""
+    previous = ""
+    if path.exists():
+        if not path.is_file():
+            raise StateError(f"Review log is not a regular file: {path}")
+        with path.open(encoding="utf-8", newline="") as source:
+            previous = source.read()
+    if "run_id" not in entry:
+        for line in previous.splitlines():
+            if not line.strip():
+                continue
+            record = json.loads(line)
+            if not isinstance(record, dict) or "run_id" in record:
+                raise StateError(f"Legacy review log contains invalid or named-run evidence: {path}")
+    if previous and not previous.endswith("\n"):
+        previous += "\n"
+    atomic_write(path, previous + json.dumps(entry) + "\n")
 
 
 def main():
@@ -65,6 +89,7 @@ def main():
         "--iteration", type=int, default=None, help="Review iteration number"
     )
 
+    parser.add_argument("--run", help="Named workflow run")
     args = parser.parse_args()
 
     # Validate finding is not empty
@@ -93,13 +118,25 @@ def main():
     if args.iteration is not None:
         entry["iteration"] = args.iteration
 
-    # Write to review log
-    wave_dir = args.project_root / ".state" / "waves" / str(args.wave)
-    wave_dir.mkdir(parents=True, exist_ok=True)
-    log_file = wave_dir / "review-log.jsonl"
-
-    with open(log_file, "a") as f:
-        f.write(json.dumps(entry) + "\n")
+    try:
+        context = RunContext(args.project_root, args.run)
+        with project_lock(context.project_root):
+            if args.run is None:
+                log_file = args.project_root / ".state" / "waves" / str(args.wave) / "review-log.jsonl"
+                protect_legacy_override(log_file)
+            else:
+                dag, digest = context.load_plan(require_approval=True, allow_complete=True)
+                context.wave(dag, args.wave)
+                state = context.wave_status(args.wave, digest, allow_missing=True)
+                if state is None or state["status"] == "pending":
+                    raise StateError(f"Run {context.run_id!r} wave-{args.wave} has not started")
+                log_file = context.check_state_path(context.wave_file(args.wave, "review-log.jsonl"))
+                context.read_review_log(args.wave, digest)
+                entry.update(run_id=context.run_id, dag_digest=digest)
+            append_entry(log_file, entry)
+    except (StateError, OSError, RuntimeError, UnicodeError, json.JSONDecodeError) as error:
+        print(str(error), file=sys.stderr)
+        sys.exit(1)
 
     print(
         json.dumps(

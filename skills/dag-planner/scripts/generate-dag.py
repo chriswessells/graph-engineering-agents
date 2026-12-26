@@ -12,7 +12,11 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from dag_state import StateError, atomic_write, dag_output_path, dag_path, progressed_waves, project_lock
+from dag_state import (
+    StateError, atomic_write, dag_digest, dag_output_path, dag_path, dag_shape_errors, has_approval,
+    progressed_waves, project_lock,
+)
+from run_context import RunContext, named_provenance_module, protect_legacy_override
 
 
 def parse_frontmatter(file_path: Path) -> dict:
@@ -134,8 +138,12 @@ def generate_dag(project_root: Path) -> dict:
     if not designs:
         return {"error": "No approved designs found in design/"}
     
-    # Build dependency graph and compute layers
     dep_graph = build_dependency_graph(designs)
+    return assemble_dag(designs, dep_graph)
+
+
+def assemble_dag(designs: dict, dep_graph: dict, state_directory: str = ".state") -> dict:
+    """Build the wave layout for a validated set of selected designs."""
     layers = topological_layers(dep_graph)
     
     # Build waves
@@ -159,7 +167,7 @@ def generate_dag(project_root: Path) -> dict:
             "status": "pending",
             "designs": sorted(layer),
             "depends_on": sorted(wave_deps),
-            "initiation_file": f".state/waves/{i}/initiation.md",
+            "initiation_file": f"{state_directory}/waves/{i}/initiation.md",
             "parallelizable": len(layer) > 1,
         })
     
@@ -182,6 +190,155 @@ def generate_dag(project_root: Path) -> dict:
     return dag
 
 
+def dependency_ids(value: str) -> list[str]:
+    if value.startswith("[") and value.endswith("]"):
+        return [entry.strip().strip("\"'") for entry in value[1:-1].split(",") if entry.strip()]
+    return [value] if value else []
+
+
+def external_designs(context: RunContext, references: list[str]) -> tuple[list[dict], dict]:
+    external = []
+    identities = {}
+    for value in sorted(references):
+        run_id, separator, wave = value.partition(":")
+        if not separator or not re.fullmatch(r"[1-9][0-9]*", wave) or run_id == context.run_id:
+            raise StateError(f"Invalid cross-run prerequisite: {value!r}; expected RUN:WAVE")
+        number = int(wave)
+        try:
+            source = RunContext(context.project_root, run_id)
+            dag, digest = source.load_plan(require_approval=True, allow_complete=True)
+            source_wave = source.wave(dag, number)
+        except StateError as error:
+            raise StateError(f"External prerequisite {value}: {error}") from error
+        external.append({"run_id": run_id, "wave": number, "dag_digest": digest})
+        for design_id in source_wave["designs"]:
+            spec_id = dag["scope"]["designs"][design_id]["spec"]
+            for key in {design_id, spec_id}:
+                identities.setdefault(key, set()).add((value, design_id))
+    return external, identities
+
+
+def generate_named_dag(context: RunContext, args: argparse.Namespace) -> dict:
+    if not args.spec or not args.design:
+        raise StateError("A named plan requires both --spec and --design selections")
+    for flag, values in (("--spec", args.spec), ("--design", args.design), ("--requires", args.requires)):
+        if len(values) != len(set(values)):
+            raise StateError(f"Duplicate {flag} selection")
+
+    specs = {key: context.artifact_record("spec", key)[0] for key in sorted(args.spec)}
+    designs = {}
+    metadata = {}
+    local_ids = {}
+    for key in sorted(args.design):
+        record, fields, _ = context.artifact_record("design", key)
+        if record["spec"] not in specs:
+            raise StateError(f"Design {key!r} refers to unselected spec {record['spec']!r}")
+        designs[key], metadata[key] = record, fields
+        for identifier in {key, record["spec"]}:
+            local_ids.setdefault(identifier, set()).add(key)
+
+    deliverables = {}
+    for value in sorted(args.deliverable):
+        design_id, separator, path = value.partition("=")
+        if not separator or design_id not in designs:
+            raise StateError(f"Invalid deliverable {value!r}; expected SELECTED-DESIGN=PATH")
+        context.confined_artifact(path, must_exist=False)
+        deliverables.setdefault(design_id, []).append(path)
+
+    external, origins = external_designs(context, args.requires)
+    graph = {key: set() for key in designs}
+    for design_id, fields in metadata.items():
+        for dependency in dependency_ids(fields.get("depends_on", "")):
+            owners = local_ids.get(dependency, set())
+            prior = origins.get(dependency, set())
+            if len(owners) + len(prior) != 1:
+                raise StateError(f"Unselected or ambiguous dependency {dependency!r} for design {design_id!r}")
+            graph[design_id].update(owners)
+
+    local_layers = topological_layers(graph)
+    layer_index = {key: number for number, layer in enumerate(local_layers) for key in layer}
+    if any(layer_index[dependency] >= layer_index[key] for key in graph for dependency in graph[key]):
+        raise StateError("Selected designs have a circular dependency")
+
+    state_directory = context.state_dir.relative_to(context.project_root).as_posix()
+    dag = assemble_dag(metadata, graph, state_directory)
+    dag["run_id"] = context.run_id
+    dag["scope"] = {"specs": specs, "designs": designs, "deliverables": deliverables}
+    dag["external_dependencies"] = external
+    context.check_plan(dag)
+    return dag
+
+
+def resume_named_run(context: RunContext) -> dict:
+    dag, digest = context.load_plan(allow_complete=True)
+    sealed = has_approval(dag, digest, allow_complete=True)
+    summary = named_provenance_module().summarize_named_evidence(context, dag, digest) if sealed else {}
+    next_wave = None
+    states = []
+    for number in range(1, len(dag["waves"]) + 1):
+        record = context.wave_status(number, digest, allow_missing=True)
+        status = record["status"] if record else "pending"
+        eligible = False
+        reason = None
+        if status in {"pending", "blocked", "escalated"}:
+            if not has_approval(dag, digest):
+                reason = "DAG is not approved for execution"
+            else:
+                try:
+                    context.check_prerequisites(dag, digest, number)
+                    context.require_current_initiation(number, digest)
+                except StateError as error:
+                    reason = str(error)
+                else:
+                    eligible = True
+                    if next_wave is None:
+                        next_wave = number
+        states.append({
+            "wave": number, "status": status, "eligible": eligible,
+            "reason": reason, "evidence": summary.get(number),
+        })
+    return {
+        "success": True, "run_id": context.run_id, "digest": digest,
+        "dag_status": dag["status"], "wave_states": states, "next_wave": next_wave,
+    }
+
+
+def run_named(args: argparse.Namespace) -> dict:
+    if args.output is not None:
+        raise StateError("--output cannot override the canonical DAG of a named run")
+    context = RunContext(args.project_root, args.run)
+    with project_lock(context.project_root):
+        if not any((args.spec, args.design, args.deliverable, args.requires)):
+            return resume_named_run(context)
+        existing = context.read_state(context.dag_file, "Named DAG", allow_missing=True)
+        if existing is not None and existing.get("run_id") != context.run_id:
+            raise StateError(f"DAG run identity mismatch (expected {context.run_id!r})")
+        dag = generate_named_dag(context, args)
+        state_directory = context.state_dir.relative_to(context.project_root).as_posix()
+        if existing is not None:
+            if errors := dag_shape_errors(existing, state_directory):
+                raise StateError("Invalid existing named DAG: " + "; ".join(errors))
+            equivalent = dag_digest({**existing, "created_at": dag["created_at"]}) == dag_digest(dag)
+            if equivalent:
+                dag, digest = context.load_plan(allow_complete=True)
+                context.progressed(digest)
+                return dag if args.dry_run else named_plan_result(context, dag, digest)
+        if context.progressed():
+            raise StateError("Cannot replace a progressed named run; select a new run ID")
+        if args.dry_run:
+            return dag
+        atomic_write(context.dag_file, json.dumps(dag, indent=2) + "\n")
+    return named_plan_result(context, dag, dag_digest(dag))
+
+
+def named_plan_result(context: RunContext, dag: dict, digest: str) -> dict:
+    return {
+        "success": True, "run_id": context.run_id, "output": str(context.dag_file),
+        "digest": digest, "waves": len(dag["waves"]),
+        "designs": len(dag["scope"]["designs"]),
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description="Generate execution DAG from approved designs")
     parser.add_argument(
@@ -195,8 +352,22 @@ def main():
         "--dry-run", action="store_true",
         help="Print DAG to stdout without writing"
     )
+    parser.add_argument("--run", help="Named workflow run")
+    parser.add_argument("--spec", action="append", default=[], help="Select an approved spec ID")
+    parser.add_argument("--design", action="append", default=[], help="Select an approved design ID")
+    parser.add_argument("--deliverable", action="append", default=[], metavar="DESIGN=PATH")
+    parser.add_argument("--requires", action="append", default=[], metavar="RUN:WAVE")
 
     args = parser.parse_args()
+    if args.run is not None:
+        try:
+            print(json.dumps(run_named(args), indent=2))
+        except (StateError, OSError, RuntimeError) as error:
+            print(json.dumps({"verdict": "ERROR", "error": str(error)}))
+            sys.exit(1)
+        return
+    if any((args.spec, args.design, args.deliverable, args.requires)):
+        parser.error("explicit run selection requires --run")
 
     dag = generate_dag(args.project_root)
     
@@ -213,6 +384,7 @@ def main():
         out_path = args.output or canonical_path
         try:
             with project_lock(args.project_root):
+                protect_legacy_override(out_path)
                 destination, is_canonical = dag_output_path(args.project_root, out_path)
                 canonical = dag_path(args.project_root.resolve())
                 is_hardlink = not is_canonical and (

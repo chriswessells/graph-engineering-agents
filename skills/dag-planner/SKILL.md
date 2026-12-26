@@ -19,6 +19,10 @@ Creates parallel execution plans (DAGs) from approved designs and validates them
 Set `SKILL_DIR` to the directory containing this `SKILL.md` before running
 these commands. Run them from the target project root.
 
+For one issue in an existing checkout, use `--run <id>` on planner commands and
+explicit `--spec` and `--design` selection at creation. See the
+[named-run workflow](named-runs.md) for selectors, approval, and read-only resume.
+
 ### Generate DAG
 
 Creates a new DAG from approved designs in `design/`:

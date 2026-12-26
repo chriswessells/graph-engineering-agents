@@ -49,6 +49,10 @@ session. Codex subagents inherit the parent's sandbox and approvals. The role
 files define editing boundaries as instructions. See the official
 [Codex subagent guide](https://developers.openai.com/codex/subagents).
 
+## Run one issue in an existing checkout
+
+Give each issue a run ID and select the approved specs and designs for that issue. Pass `--run <id>` throughout planning, execution, and evidence validation. To resume, use the same ID with the planner and omit the selection flags. [Issue-scoped workflow guide](skills/dag-planner/named-runs.md)
+
 ## Overview
 
 This project defines an 8-agent architecture where a central orchestrator delegates work to specialized agents, each with strict role boundaries, permissions, and adversarial review loops. The system operates autonomously within defined guardrails, escalating to a human only when review loops exhaust their iteration budget.

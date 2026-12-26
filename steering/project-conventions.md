@@ -62,6 +62,8 @@ Ask: "Is this for a technical project or research/writing work?"
 - **Wave status:** `.state/waves/<n>/status.json`
 - **Review logs:** `.state/waves/<n>/review-log.jsonl`
 
+For `--run <id>`, keep specs and designs in the checkout. Place DAG and provenance files under `.state/runs/<id>/`, wave state and evidence under `waves/<n>/`, and structured wave reviews under `reviews/` in that same run directory. The wave changelist and structured review frontmatter and the test-results JSON include `run_id`, numeric `wave`, and `dag_digest`.
+
 ---
 
 ## YAML Frontmatter Requirements

@@ -28,6 +28,7 @@ python3 "$SKILL_DIR/scripts/update-wave-status.py" \
   --wave <n> \
   --status <pending|active|complete|blocked|escalated> \
   --project-root <path> \
+  [--run <id>] \
   [--designs "design-a,design-b"] \
   [--blocker "description"]
 ```
@@ -47,6 +48,8 @@ Every transition to `active`, including direct activation and resumption, checks
 
 Direct activation is supported when no initiation file exists. If one exists, its frontmatter must carry the current plan's `dag_digest`. Regenerate the initiation file before activating if its digest is missing or differs.
 
+With `--run`, status lives under `.state/runs/<id>/waves/<n>/`. Every transition to `complete` verifies the wave's current provenance and records `provenance_verified: true` in the same status update. See the [named-run workflow](../dag-planner/named-runs.md) for the evidence commands.
+
 **Output:** JSON with `success`, `wave`, `previous_status`, `new_status`, `timestamp`.
 
 ### Append Review Log
@@ -60,6 +63,7 @@ python3 "$SKILL_DIR/scripts/append-review-log.py" \
   --severity <critical|high|medium|low> \
   --finding "description" \
   --project-root <path> \
+  [--run <id>] \
   [--status <open|resolved|accepted_risk|wont_fix>] \
   [--location "file:line"] \
   [--category "security"] \
@@ -69,6 +73,7 @@ python3 "$SKILL_DIR/scripts/append-review-log.py" \
 
 **Behavior:**
 - Appends a JSON line to `.state/waves/<n>/review-log.jsonl`
+- With `--run`, appends to `.state/runs/<id>/waves/<n>/review-log.jsonl` and records the run, wave, and approved DAG digest.
 - Never overwrites existing entries (append-only)
 - Creates the wave directory if it doesn't exist
 - Validates required fields

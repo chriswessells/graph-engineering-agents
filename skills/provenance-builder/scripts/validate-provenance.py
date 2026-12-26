@@ -9,8 +9,13 @@ Outputs JSON verdict with gaps identified.
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
+
+from named_provenance import read_legacy_markdown, read_legacy_test_results, validate_named_provenance
+from dag_state import project_lock
+from run_context import RunContext, StateError, protect_legacy_override
 
 
 def validate_ac(ac: dict, project_root: Path) -> dict:
@@ -19,6 +24,7 @@ def validate_ac(ac: dict, project_root: Path) -> dict:
     
     # Check spec reference
     spec_path = project_root / ac.get("spec", "")
+    protect_legacy_override(spec_path)
     if not ac.get("spec"):
         gaps.append("missing spec reference")
     elif not spec_path.exists():
@@ -26,6 +32,7 @@ def validate_ac(ac: dict, project_root: Path) -> dict:
     
     # Check design reference
     design_path = project_root / ac.get("design", "")
+    protect_legacy_override(design_path)
     if not ac.get("design"):
         gaps.append("missing design reference")
     elif not design_path.exists():
@@ -36,11 +43,21 @@ def validate_ac(ac: dict, project_root: Path) -> dict:
     if not impl:
         gaps.append("missing implementation reference")
     else:
+        wave = impl.get("wave")
+        if isinstance(wave, str) and (number := re.fullmatch(r"wave-([0-9]+)", wave)):
+            wave_dir = project_root / ".state" / "waves" / number[1]
+            read_legacy_test_results(wave_dir / "test-results.json")
+            changelist = wave_dir / "changelist.md"
+            protect_legacy_override(changelist)
+            if changelist.is_file():
+                read_legacy_markdown(changelist)
         if not impl.get("files"):
             gaps.append("no implementation files listed")
         else:
             for f in impl["files"]:
-                if not (project_root / f).exists():
+                path = project_root / f
+                protect_legacy_override(path)
+                if not path.exists():
                     gaps.append(f"implementation file not found: {f}")
     
     # Check tests
@@ -52,7 +69,9 @@ def validate_ac(ac: dict, project_root: Path) -> dict:
             gaps.append("no test files listed")
         else:
             for f in tests["files"]:
-                if not (project_root / f).exists():
+                path = project_root / f
+                protect_legacy_override(path)
+                if not path.exists():
                     gaps.append(f"test file not found: {f}")
         if tests.get("result") != "pass":
             gaps.append(f"tests not passing (result: {tests.get('result', 'unknown')})")
@@ -66,12 +85,18 @@ def validate_ac(ac: dict, project_root: Path) -> dict:
             gaps.append("no review approvals recorded")
         if reviews.get("pe_approved"):
             pe_path = project_root / reviews["pe_approved"]
+            protect_legacy_override(pe_path)
             if not pe_path.exists():
                 gaps.append(f"PE review file not found: {reviews['pe_approved']}")
+            elif pe_path.is_file():
+                read_legacy_markdown(pe_path)
         if reviews.get("arch_approved"):
             arch_path = project_root / reviews["arch_approved"]
+            protect_legacy_override(arch_path)
             if not arch_path.exists():
                 gaps.append(f"architect review file not found: {reviews['arch_approved']}")
+            elif arch_path.is_file():
+                read_legacy_markdown(arch_path)
     
     # Determine status
     if not gaps:
@@ -127,37 +152,19 @@ def validate_provenance(provenance: dict, project_root: Path) -> dict:
     }
 
 
-def main():
-    parser = argparse.ArgumentParser(description="Validate provenance chain completeness")
-    parser.add_argument(
-        "--project-root", type=Path, required=True, help="Project root directory"
-    )
-    parser.add_argument(
-        "--provenance-file", type=Path, default=None,
-        help="Path to provenance.json (default: <project-root>/.state/provenance.json)"
-    )
-    parser.add_argument(
-        "--wave", type=int, default=None,
-        help="Validate only ACs from a specific wave"
-    )
-
-    args = parser.parse_args()
-
+def validate_legacy_file(args: argparse.Namespace) -> dict:
     prov_file = args.provenance_file or (args.project_root / ".state" / "provenance.json")
-
+    protect_legacy_override(prov_file)
     if not prov_file.exists():
-        print(json.dumps({
-            "verdict": "INCOMPLETE",
-            "errors": [f"Provenance file not found: {prov_file}"],
-        }))
-        sys.exit(1)
+        raise StateError(f"Provenance file not found: {prov_file}")
 
     try:
         with open(prov_file) as f:
             provenance = json.load(f)
     except json.JSONDecodeError as e:
-        print(json.dumps({"verdict": "INCOMPLETE", "errors": [f"Invalid JSON: {e}"]}))
-        sys.exit(1)
+        raise StateError(f"Invalid JSON: {e}") from e
+    if "run_id" in provenance:
+        raise StateError("Named provenance requires its matching --run identifier")
 
     # Filter by wave if specified
     if args.wave is not None:
@@ -167,7 +174,37 @@ def main():
             if ac.get("implementation", {}).get("wave") == wave_id
         ]
 
-    result = validate_provenance(provenance, args.project_root)
+    return validate_provenance(provenance, args.project_root)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Validate provenance chain completeness")
+    parser.add_argument(
+        "--project-root", type=Path, required=True, help="Project root directory"
+    )
+    parser.add_argument("--run", help="Named workflow run to validate")
+    parser.add_argument(
+        "--provenance-file", type=Path, default=None,
+        help="Path to provenance.json (default: <project-root>/.state/provenance.json)"
+    )
+    parser.add_argument(
+        "--wave", type=int, default=None,
+        help="Validate only ACs from a specific wave"
+    )
+    args = parser.parse_args()
+
+    try:
+        if args.run is None:
+            result = validate_legacy_file(args)
+        else:
+            if args.provenance_file is not None:
+                raise StateError("--provenance-file cannot be used with --run")
+            context = RunContext(args.project_root, args.run)
+            with project_lock(context.project_root):
+                dag, digest = context.load_plan(require_approval=True, allow_complete=True)
+                result = validate_named_provenance(context, dag, digest, wave_number=args.wave)
+    except (StateError, OSError, UnicodeError) as error:
+        result = {"verdict": "INCOMPLETE", "errors": [str(error)]}
     print(json.dumps(result, indent=2))
 
     sys.exit(0 if result["verdict"] == "COMPLETE" else 1)

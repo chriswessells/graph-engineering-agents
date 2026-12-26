@@ -1,0 +1,488 @@
+"""Exercise named workflow runs through their production CLI entry points."""
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from tests.test_build_provenance import create_spec
+from tests.test_validate_dag import create_design_file
+
+SKILLS = Path(__file__).parent.parent / "skills"
+PLAN = "dag-planner/scripts/generate-dag.py"
+VALIDATE = "dag-planner/scripts/validate-dag.py"
+APPROVE = "dag-planner/scripts/approve-dag.py"
+INITIATE = "wave-coordinator/scripts/generate-wave-initiation.py"
+STATUS = "state-update/scripts/update-wave-status.py"
+LOG = "state-update/scripts/append-review-log.py"
+BUILD = "provenance-builder/scripts/build-provenance.py"
+VERIFY = "provenance-builder/scripts/validate-provenance.py"
+
+
+def command(root, script, run, *args):
+    invocation = [sys.executable, str(SKILLS / script), "--project-root", str(root)]
+    if run is not None:
+        invocation.extend(("--run", run))
+    return subprocess.run([*invocation, *args], capture_output=True, text=True)
+
+
+def success(root, script, run, *args):
+    result = command(root, script, run, *args)
+    assert result.returncode == 0, result.stdout + result.stderr
+    return json.loads(result.stdout)
+
+
+def failure(root, script, run, *args):
+    result = command(root, script, run, *args)
+    diagnostic = result.stdout + result.stderr
+    assert result.returncode != 0, diagnostic
+    assert "Traceback" not in diagnostic
+    return diagnostic
+
+
+def named_path(root, run):
+    return root / ".state" / "runs" / run
+
+
+def approved_pair(root, slug, *, dependencies=None):
+    create_spec(root, slug, [f"Complete {slug}"])
+    create_design_file(root, f"design-{slug}", depends_on=dependencies)
+
+
+def plan(root, run, slug, *args):
+    success(root, PLAN, run, "--spec", slug, "--design", f"design-{slug}", *args)
+    return success(root, VALIDATE, run)["digest"]
+
+
+def approve(root, run, digest):
+    success(root, APPROVE, run, "--expected-digest", digest)
+
+
+def transition(root, run, state):
+    return success(root, STATUS, run, "--wave", "1", "--status", state)
+
+
+def write_artifact(root, relative, contents):
+    artifact = root / relative
+    artifact.parent.mkdir(parents=True, exist_ok=True)
+    artifact.write_text(contents)
+    return artifact
+
+
+def write_evidence(root, run, digest, deliverable, test_file="tests/test_fixture.py"):
+    state = named_path(root, run)
+    identity = {"run_id": run, "wave": 1, "dag_digest": digest}
+    frontmatter = "---\n" + "".join(f"{key}: {value}\n" for key, value in identity.items()) + "---\n"
+    write_artifact(state, "waves/1/changelist.md", f"{frontmatter}\n## Files Modified\n- `{deliverable}`\n")
+    write_artifact(
+        state, "waves/1/test-results.json",
+        json.dumps({**identity, "result": "pass", "test_files": [test_file]}),
+    )
+    write_artifact(
+        state, "reviews/wave-1-pe-1.md",
+        f"{frontmatter}\n## Review Verdict\n\n**Verdict:** APPROVED\n",
+    )
+    write_artifact(root, test_file, "def test_fixture():\n    assert True\n")
+
+
+def complete_documentation(root, run, slug):
+    approved_pair(root, slug)
+    deliverable = f"docs/{slug}.md"
+    digest = plan(root, run, slug, "--deliverable", f"design-{slug}={deliverable}")
+    approve(root, run, digest)
+    success(root, INITIATE, run, "--wave", "1")
+    transition(root, run, "active")
+    write_artifact(root, deliverable, f"# {slug}\n")
+    write_evidence(root, run, digest, deliverable)
+    success(root, BUILD, run)
+    assert success(root, VERIFY, run, "--wave", "1")["verdict"] == "COMPLETE"
+    transition(root, run, "complete")
+    return digest
+
+
+def snapshot(path):
+    return {item.relative_to(path): item.read_bytes() for item in path.rglob("*") if item.is_file()}
+
+
+def test_named_doc_completion_and_resume_are_scoped(project_root):
+    old_digest = complete_documentation(project_root, "old", "historical")
+    old_state = named_path(project_root, "old")
+    old_snapshot = snapshot(old_state)
+    historical_provenance = json.loads((old_state / "provenance.json").read_bytes())
+    assert historical_provenance["total_waves"] == 1
+    legacy_evidence = write_artifact(project_root, ".state/waves/1/changelist.md", "historical legacy evidence")
+    approved_pair(project_root, "guide")
+    new_digest = plan(project_root, "new", "guide", "--deliverable", "design-guide=docs/guide.md")
+    assert new_digest != old_digest
+    draft = success(project_root, PLAN, "new")
+    assert draft["next_wave"] is None
+    assert draft["dag_status"] == "draft"
+    assert draft["digest"] == new_digest
+    approve(project_root, "new", new_digest)
+    ready = success(project_root, PLAN, "new")
+    assert ready["next_wave"] == 1
+    assert ready["run_id"] == "new"
+    success(project_root, INITIATE, "new", "--wave", "1")
+    transition(project_root, "new", "active")
+    success(
+        project_root, LOG, "new", "--wave", "1", "--iteration", "1",
+        "--agent", "adversarial-pe", "--severity", "medium", "--finding", "Current run finding",
+    )
+    new_state = named_path(project_root, "new")
+    status = new_state / "waves/1/status.json"
+    assert json.loads((new_state / "waves/1/review-log.jsonl").read_bytes())["run_id"] == "new"
+    active_snapshot = snapshot(new_state)
+    active = success(project_root, PLAN, "new", "--dry-run")
+    assert active["next_wave"] is None
+    assert active["wave_states"][0]["status"] == "active"
+    assert active["wave_states"][0]["evidence"]["verdict"] == "INCOMPLETE"
+    assert snapshot(new_state) == active_snapshot
+
+    write_artifact(project_root, "docs/guide.md", "# Guide\n")
+    write_evidence(project_root, "new", new_digest, "docs/guide.md")
+    original_status = status.read_bytes()
+    assert "provenance" in failure(project_root, STATUS, "new", "--wave", "1", "--status", "complete").lower()
+    assert status.read_bytes() == original_status
+
+    success(project_root, BUILD, "new")
+    result = success(project_root, VERIFY, "new", "--wave", "1")
+    assert result["verdict"] == "COMPLETE"
+    provenance = json.loads((new_state / "provenance.json").read_bytes())
+    assert [row["id"] for row in provenance["acceptance_criteria"]] == ["guide/AC-1"]
+    assert provenance["acceptance_criteria"][0]["implementation"]["files"] == ["docs/guide.md"]
+    tests = new_state / "waves/1/test-results.json"
+    passing_tests = tests.read_bytes()
+    failed_tests = json.loads(passing_tests)
+    failed_tests["result"] = "fail"
+    tests.write_text(json.dumps(failed_tests))
+    failure(project_root, STATUS, "new", "--wave", "1", "--status", "complete")
+    assert status.read_bytes() == original_status
+    tests.write_bytes(passing_tests)
+    transition(project_root, "new", "complete")
+    completed = success(project_root, PLAN, "new")
+    assert completed["next_wave"] is None
+    assert completed["wave_states"][0]["status"] == "complete"
+    assert completed["wave_states"][0]["evidence"]["verdict"] == "COMPLETE"
+    assert json.loads(status.read_bytes())["provenance_verified"] is True
+    assert snapshot(old_state) == old_snapshot
+    assert legacy_evidence.read_text() == "historical legacy evidence"
+
+
+@pytest.mark.parametrize("evidence", ["changelist", "tests", "review", "provenance"])
+@pytest.mark.parametrize("placement", ["copy", "symlink"])
+def test_named_evidence_cannot_be_reused(project_root, evidence, placement):
+    old_digest = complete_documentation(project_root, "old", "old")
+    approved_pair(project_root, "new")
+    digest = plan(project_root, "new", "new")
+    approve(project_root, "new", digest)
+    transition(project_root, "new", "active")
+    paths = {
+        "changelist": "waves/1/changelist.md",
+        "tests": "waves/1/test-results.json",
+        "review": "reviews/wave-1-pe-1.md",
+        "provenance": "provenance.json",
+    }
+    relative = paths[evidence]
+    source = named_path(project_root, "old") / relative
+    destination = named_path(project_root, "new") / relative
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if placement == "copy":
+        destination.write_bytes(source.read_bytes())
+    else:
+        destination.symlink_to(source)
+    script = VERIFY if evidence == "provenance" else BUILD
+    diagnostic = failure(project_root, script, "new")
+    assert destination.name in diagnostic
+    assert "new" in diagnostic
+    assert destination.read_bytes() == source.read_bytes()
+    assert json.loads((named_path(project_root, "old") / "waves/1/status.json").read_bytes())["dag_digest"] == old_digest
+
+
+@pytest.mark.parametrize("change_run_identity", [False, True], ids=["wrong-run", "wrong-digest"])
+def test_approval_digest_and_status_cannot_be_replayed(project_root, change_run_identity):
+    approved_pair(project_root, "feature")
+    first = plan(project_root, "first", "feature")
+    second = plan(project_root, "second", "feature")
+    assert first != second
+    dag = named_path(project_root, "second") / "dag.json"
+    unsealed = dag.read_bytes()
+    assert "digest" in failure(project_root, APPROVE, "second", "--expected-digest", first)
+    assert dag.read_bytes() == unsealed
+    approve(project_root, "first", first)
+    approve(project_root, "second", second)
+    transition(project_root, "first", "active")
+    original = named_path(project_root, "first") / "waves/1/status.json"
+    record = json.loads(original.read_bytes())
+    if change_run_identity:
+        record["run_id"] = "second"
+    recorded = json.dumps(record)
+    replay = write_artifact(named_path(project_root, "second"), "waves/1/status.json", recorded)
+    for script, args in [(PLAN, ()), (INITIATE, ("--wave", "1")), (STATUS, ("--wave", "1", "--status", "active"))]:
+        assert replay.name in failure(project_root, script, "second", *args)
+    assert replay.read_text() == recorded
+
+
+def test_external_completed_prerequisite_is_pinned_and_excluded_from_local_provenance(project_root):
+    approved_pair(project_root, "source")
+    digest = plan(
+        project_root, "source-run", "source", "--deliverable", "design-source=docs/source.md",
+    )
+    approve(project_root, "source-run", digest)
+    transition(project_root, "source-run", "active")
+    approved_pair(project_root, "dependent", dependencies=["design-source"])
+    local_digest = plan(
+        project_root, "local", "dependent", "--requires", "source-run:1",
+        "--deliverable", "design-dependent=docs/dependent.md",
+    )
+    approve(project_root, "local", local_digest)
+    local = named_path(project_root, "local")
+    initial = snapshot(local)
+    blocked = success(project_root, PLAN, "local")
+    assert blocked["next_wave"] is None
+    for script, args in [(INITIATE, ("--wave", "1")), (STATUS, ("--wave", "1", "--status", "active"))]:
+        assert "source-run" in failure(project_root, script, "local", *args)
+    assert snapshot(local) == initial
+
+    write_artifact(project_root, "docs/source.md", "# Source\n")
+    write_evidence(project_root, "source-run", digest, "docs/source.md")
+    success(project_root, BUILD, "source-run")
+    transition(project_root, "source-run", "complete")
+    assert success(project_root, PLAN, "local")["next_wave"] == 1
+    success(project_root, INITIATE, "local", "--wave", "1")
+    status = local / "waves/1/status.json"
+    handoff = local / "waves/1/initiation.md"
+    old_handoff = handoff.read_bytes()
+    source_status = named_path(project_root, "source-run") / "waves/1/status.json"
+    original = source_status.read_bytes()
+    forged = json.loads(original)
+    forged.pop("provenance_verified")
+    source_status.write_text(json.dumps(forged))
+    assert "source-run" in failure(project_root, STATUS, "local", "--wave", "1", "--status", "active")
+    assert handoff.read_bytes() == old_handoff
+    assert not status.exists()
+    source_status.write_bytes(original)
+    transition(project_root, "local", "active")
+    success(project_root, BUILD, "local")
+
+    provenance = json.loads((local / "provenance.json").read_bytes())
+    assert provenance["external_dependencies"] == [
+        {"run_id": "source-run", "wave": 1, "dag_digest": digest},
+    ]
+    assert [row["id"] for row in provenance["acceptance_criteria"]] == ["dependent/AC-1"]
+
+
+@pytest.mark.parametrize("location", ["missing", "outside"])
+def test_declared_doc_deliverable_must_exist_inside_checkout(project_root, location):
+    approved_pair(project_root, "guide")
+    path = "docs/guide.md"
+    digest = plan(project_root, "docs", "guide", "--deliverable", f"design-guide={path}")
+    approve(project_root, "docs", digest)
+    transition(project_root, "docs", "active")
+    if location == "outside":
+        outside = project_root.parent / f"{project_root.name}-outside.md"
+        outside.write_text("Outside checkout")
+        (project_root / "docs" / "guide.md").symlink_to(outside)
+    write_evidence(project_root, "docs", digest, path)
+    build = command(project_root, BUILD, "docs")
+    data = build.stdout + build.stderr
+    if build.returncode == 0:
+        data = failure(project_root, VERIFY, "docs", "--wave", "1")
+    assert path in data
+    status = named_path(project_root, "docs") / "waves/1/status.json"
+    start_state = status.read_bytes()
+    failure(project_root, STATUS, "docs", "--wave", "1", "--status", "complete")
+    assert status.read_bytes() == start_state
+
+
+@pytest.mark.parametrize("bad_run", ["../escape", "UPPER", "does-not-exist"])
+def test_invalid_or_unknown_run_does_not_write(project_root, bad_run):
+    before = snapshot(project_root)
+    assert bad_run in failure(project_root, PLAN, bad_run)
+    assert snapshot(project_root) == before
+
+
+def test_named_approval_and_legacy_overrides_protect_canonical_paths(project_root):
+    approved_pair(project_root, "guide")
+    digest = plan(project_root, "docs", "guide")
+    state = named_path(project_root, "docs")
+    draft = snapshot(state)
+    assert "approv" in failure(project_root, BUILD, "docs").lower()
+    assert "approv" in failure(project_root, STATUS, "docs", "--wave", "1", "--status", "active").lower()
+    assert snapshot(state) == draft
+    failure(project_root, PLAN, "docs", "--output", str(project_root / "candidate.json"))
+    failure(project_root, VALIDATE, "docs", "--dag-file", str(state / "dag.json"))
+    failure(project_root, VERIFY, "docs", "--provenance-file", str(state / "provenance.json"))
+    failure(project_root, VALIDATE, None, "--dag-file", str(state / "dag.json"))
+    success(project_root, PLAN, None)
+    for script, filename in [(PLAN, "dag.json"), (BUILD, "provenance.json")]:
+        ordinary = project_root / ".state" / f"candidate-{filename}"
+        success(project_root, script, None, "--output", str(ordinary))
+        assert ordinary.is_file()
+        variant = project_root / ".STATE" / "RUNS" / "docs" / filename
+        alias = project_root / f"alias-{filename}"
+        alias.symlink_to(variant)
+        failure(project_root, script, None, "--output", str(variant))
+        failure(project_root, script, None, "--output", str(alias))
+    assert snapshot(state) == draft
+    approve(project_root, "docs", digest)
+    updated = json.loads((state / "dag.json").read_bytes())
+    updated.pop("approval_digest")
+    (state / "dag.json").write_text(json.dumps(updated))
+    stale = snapshot(state)
+    for script in [VALIDATE, PLAN, BUILD]:
+        assert "approv" in failure(project_root, script, "docs").lower()
+    assert snapshot(state) == stale
+
+
+def test_named_invalid_selection_keeps_existing_plan(project_root):
+    approved_pair(project_root, "guide")
+    approved_pair(project_root, "unrelated")
+    plan(project_root, "docs", "guide")
+    state = named_path(project_root, "docs")
+    draft = snapshot(state)
+    for flags in [
+        ("--spec", "guide"),
+        ("--spec", "guide", "--design", "design-unrelated"),
+        ("--spec", "guide", "--spec", "guide", "--design", "design-guide"),
+        ("--spec", "missing", "--design", "design-guide"),
+    ]:
+        failure(project_root, PLAN, "docs", *flags)
+    assert snapshot(state) == draft
+
+
+def test_resume_uses_authoritative_progress_and_reports_next_internal_wave(project_root):
+    approved_pair(project_root, "first-doc")
+    approved_pair(project_root, "next-doc", dependencies=["design-first-doc"])
+    success(
+        project_root, PLAN, "two-waves",
+        "--spec", "first-doc", "--design", "design-first-doc",
+        "--spec", "next-doc", "--design", "design-next-doc",
+        "--deliverable", "design-first-doc=docs/first.md",
+    )
+    digest = success(project_root, VALIDATE, "two-waves")["digest"]
+    approve(project_root, "two-waves", digest)
+    transition(project_root, "two-waves", "active")
+    active = success(project_root, PLAN, "two-waves")
+    assert [wave["status"] for wave in active["wave_states"]] == ["active", "pending"]
+    assert active["next_wave"] is None
+    write_artifact(project_root, "docs/first.md", "# First\n")
+    write_evidence(project_root, "two-waves", digest, "docs/first.md")
+    success(project_root, BUILD, "two-waves")
+    assert success(project_root, VERIFY, "two-waves", "--wave", "1")["verdict"] == "COMPLETE"
+    assert "INCOMPLETE" in failure(project_root, VERIFY, "two-waves")
+    transition(project_root, "two-waves", "complete")
+    resumed = success(project_root, PLAN, "two-waves")
+    assert [wave["status"] for wave in resumed["wave_states"]] == ["complete", "pending"]
+    assert resumed["next_wave"] == 2
+
+
+def test_pending_wave_can_adopt_reapproved_plan(project_root):
+    approved_pair(project_root, "guide")
+    original_digest = plan(project_root, "docs", "guide")
+    approve(project_root, "docs", original_digest)
+    success(project_root, INITIATE, "docs", "--wave", "1")
+    transition(project_root, "docs", "pending")
+    state = named_path(project_root, "docs")
+    status = state / "waves/1/status.json"
+    initiation = state / "waves/1/initiation.md"
+    pending = status.read_bytes()
+    old_handoff = initiation.read_bytes()
+
+    fresh_digest = plan(project_root, "docs", "guide", "--deliverable", "design-guide=docs/guide.md")
+    assert fresh_digest != original_digest
+    approve(project_root, "docs", fresh_digest)
+    resume = success(project_root, PLAN, "docs")
+    assert resume["digest"] == fresh_digest
+    wave = resume["wave_states"][0]
+    assert wave["status"] == "pending"
+    assert "generate-wave-initiation.py" in wave["reason"]
+    assert "generate-wave-initiation.py" in failure(
+        project_root, STATUS, "docs", "--wave", "1", "--status", "active",
+    )
+    assert status.read_bytes() == pending
+    assert initiation.read_bytes() == old_handoff
+    success(project_root, INITIATE, "docs", "--wave", "1")
+    assert success(project_root, PLAN, "docs")["next_wave"] == 1
+    transition(project_root, "docs", "active")
+    fresh = json.loads(status.read_bytes())
+    assert fresh["status"] == "active"
+    assert fresh["dag_digest"] == fresh_digest
+
+
+@pytest.mark.parametrize(
+    ("opener", "closer"),
+    [
+        pytest.param("```shell", "```", id="fenced-example"),
+        pytest.param("<!--", "-->", id="html-comment"),
+        pytest.param("<pre>", "</pre>", id="html-preformatted"),
+    ],
+)
+def test_hidden_examples_do_not_change_named_acceptance_census(project_root, opener, closer):
+    approved_pair(project_root, "guide")
+    spec = project_root / "specs/guide.md"
+    spec.write_text(
+        spec.read_text().replace("acceptance_criteria_count: 1", "acceptance_criteria_count: 2")
+        + f"\n{opener}\n- [ ] AC-999: Example checklist text\n## Old heading\n{closer}\n"
+        "\n- [ ] AC-2: Check the second real criterion\n"
+    )
+    digest = plan(project_root, "docs", "guide", "--deliverable", "design-guide=docs/guide.md")
+    approve(project_root, "docs", digest)
+    transition(project_root, "docs", "active")
+    write_artifact(project_root, "docs/guide.md", "# Guide\n")
+    write_evidence(project_root, "docs", digest, "docs/guide.md")
+    success(project_root, BUILD, "docs")
+    state = named_path(project_root, "docs")
+    provenance_path = state / "provenance.json"
+    provenance = json.loads(provenance_path.read_bytes())
+    assert [entry["id"] for entry in provenance["acceptance_criteria"]] == ["guide/AC-1", "guide/AC-2"]
+
+    recorded = provenance_path.read_bytes()
+    provenance["acceptance_criteria"].pop()
+    provenance_path.write_text(json.dumps(provenance))
+    assert "guide/AC-2" in failure(project_root, VERIFY, "docs", "--wave", "1")
+    status = state / "waves/1/status.json"
+    active = status.read_bytes()
+    assert "guide/AC-2" in failure(project_root, STATUS, "docs", "--wave", "1", "--status", "complete")
+    assert status.read_bytes() == active
+    provenance_path.write_bytes(recorded)
+    assert success(project_root, VERIFY, "docs", "--wave", "1")["verdict"] == "COMPLETE"
+    transition(project_root, "docs", "complete")
+
+
+def test_named_review_findings_require_a_started_wave(project_root):
+    approved_pair(project_root, "guide")
+    digest = plan(project_root, "docs", "guide")
+    approve(project_root, "docs", digest)
+    log = named_path(project_root, "docs") / "waves/1/review-log.jsonl"
+    args = (
+        "--wave", "1", "--iteration", "1", "--agent", "adversarial-pe",
+        "--severity", "medium", "--finding", "Current run finding",
+    )
+    failure(project_root, LOG, "docs", *args)
+    transition(project_root, "docs", "pending")
+    failure(project_root, LOG, "docs", *args)
+    assert not log.exists()
+    transition(project_root, "docs", "active")
+    success(project_root, LOG, "docs", *args)
+    record = json.loads(log.read_text())
+    assert (record["run_id"], record["wave"], record["dag_digest"]) == ("docs", 1, digest)
+
+
+@pytest.mark.parametrize("relative", [".state/waves", "docs/reviews"])
+def test_legacy_provenance_rejects_named_evidence_alias(project_root, relative):
+    complete_documentation(project_root, "historical", "guide")
+    success(project_root, PLAN, None)
+    named_state = named_path(project_root, "historical")
+    original = snapshot(named_state)
+    alias = project_root / relative
+    for child in alias.iterdir():
+        child.rmdir()
+    alias.rmdir()
+    alias.symlink_to(named_state / alias.name, target_is_directory=True)
+
+    assert alias.name in failure(project_root, BUILD, None, "--dry-run")
+    assert not (project_root / ".state/provenance.json").exists()
+    assert snapshot(named_state) == original
+    assert alias.is_symlink()

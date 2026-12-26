@@ -17,6 +17,11 @@ and verdicts. Use the target checkout as the working root. For a research
 engagement or shared knowledge base, use the directory the user specifies.
 For a focused request, delegate the relevant step without starting a full DAG.
 
+For issue-scoped runs, keep the checkout as the artifact root and follow the
+[named-run workflow](../dag-planner/named-runs.md). Carry the same `--run <id>`
+on every workflow command. Give implementation, quality, and review agents the
+run ID, approved DAG digest, wave number, and their canonical evidence paths.
+
 ## Technical workflow
 
 1. **Specification.** Ask `writer` to draft and validate specs with stable
@@ -53,15 +58,21 @@ For a focused request, delegate the relevant step without starting a full DAG.
   initiation, status transitions, append-only review logs, and provenance.
   Follow the linked conventions for artifacts without a dedicated script.
   Serialize writes to shared state, including when agents finish in parallel.
-- For each wave, write its changelist and `test-results.json` under
+- For each named wave, use `.state/runs/<run>/waves/<n>/` for its changelist
+  and `test-results.json`, and `.state/runs/<run>/reviews/` for structured
+  wave reviews. Include `run_id`, `dag_digest`, and `wave` in each record.
+  Use the usual wave/role/iteration filenames and structured verdict.
+- For each legacy wave, write its changelist and `test-results.json` under
   `.state/waves/<n>/`. Record actual test files and use `result: "pass"` in the
   JSON only when the quality verdict is `PASS`. Put wave approvals in
   `docs/reviews/wave-<n>-pe-<iteration>.md` and, when required,
   `docs/reviews/wave-<n>-arch-<iteration>.md` so the provenance builder can find
   them. Include the actual verdict and acceptance criteria reviewed.
-- On resume, read the latest specs, designs, DAG, wave status, and review
-  evidence to locate the next unfinished step. Preserve existing approvals and
-  logs. Verify incomplete evidence before advancing.
+- To resume a named run, call `generate-dag.py --project-root <path> --run <id>`
+  without selection flags. Inspect `wave_states` for active work and use
+  `next_wave` to find the next eligible wave. To resume a legacy run, inspect
+  the latest specs, designs, DAG, wave status, and review evidence. Preserve
+  existing approvals and logs and verify incomplete evidence before advancing.
 
 ## Research and writing workflow
 

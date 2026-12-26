@@ -27,6 +27,7 @@ Creates the initiation file that starts a wave:
 python3 "$SKILL_DIR/scripts/generate-wave-initiation.py" \
   --wave <n> \
   --project-root <path> \
+  [--run <id>] \
   [--dry-run]
 ```
 
@@ -35,7 +36,7 @@ python3 "$SKILL_DIR/scripts/generate-wave-initiation.py" \
 - Verifies that all declared prerequisites are complete in their authoritative wave status files for this DAG
 - Collects approved designs assigned to this wave
 - Gathers lessons from prior waves (critical/high findings from review logs)
-- Generates `.state/waves/<n>/initiation.md` with full context
+- Generates `.state/waves/<n>/initiation.md` or, with `--run`, `.state/runs/<id>/waves/<n>/initiation.md` with full context
 
 **Output:** JSON with `success`, `output` path, `wave` number.
 
@@ -62,6 +63,7 @@ python3 "$SKILL_DIR/scripts/generate-wave-initiation.py" \
 - Initiation and activation both require a matching approval digest on an `approved` or `executing` DAG, a declared target wave, and a `complete` status for every declared prerequisite. Each prerequisite's `.state/waves/<n>/status.json` must identify that wave and carry the same DAG digest.
 - If an existing initiation file lacks `dag_digest` or carries an earlier plan's digest, regenerate it under the current approved plan before activating the wave.
 - A readiness failure exits nonzero and leaves initiation and status artifacts untouched.
+- A named run also verifies each declared cross-run prerequisite against the pinned plan and the external wave's provenance-verified completion. See the [named-run workflow](../dag-planner/named-runs.md).
 - Independent waves (no mutual dependencies) may run in parallel
 - If a wave is blocked/escalated, independent waves continue
 - Each wave's initiation file carries forward lessons from ALL prior waves

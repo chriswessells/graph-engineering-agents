@@ -12,6 +12,16 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+from named_provenance import (
+    build_named_provenance,
+    has_approved_verdict,
+    read_legacy_markdown,
+    read_legacy_test_results,
+    reject_named_evidence,
+)
+from dag_state import atomic_write, project_lock
+from run_context import RunContext, StateError, protect_legacy_override
+
 
 def parse_frontmatter(file_path: Path) -> dict:
     """Extract YAML frontmatter from a markdown file."""
@@ -47,81 +57,17 @@ def extract_acceptance_criteria(spec_file: Path) -> list[str]:
     return matches
 
 
-def has_approved_verdict(content: str) -> bool:
-    """Require one exact verdict field in the review protocol's verdict section."""
-    content = re.sub(
-        r"\A---[ \t]*\n.*?^---[ \t]*(?:\n|\Z)",
-        "",
-        content,
-        count=1,
-        flags=re.MULTILINE | re.DOTALL,
-    )
-    fence = None
-    in_comment = False
-    in_preformatted_html = False
-    in_verdict_section = False
-    found_verdict_section = False
-    verdicts = []
-
-    for line in content.splitlines():
-        if in_preformatted_html:
-            in_preformatted_html = "</pre>" not in line.lower()
-            continue
-        fence_match = re.fullmatch(r" {0,3}(`{3,}|~{3,})(.*)", line)
-        if fence:
-            if fence_match:
-                marker, suffix = fence_match.groups()
-                if marker.startswith(fence) and not suffix.strip():
-                    fence = None
-            continue
-        if in_comment:
-            in_comment = "-->" not in line
-            continue
-        if fence_match:
-            fence = fence_match[1]
-            continue
-        if re.match(r" {0,3}<pre(?=[ \t>]|$)", line, re.IGNORECASE):
-            in_preformatted_html = "</pre>" not in line.lower()
-            continue
-        if "<!--" in line:
-            # A comment marker inside an inline code span is literal text.
-            comment_source = re.sub(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)", "", line)
-            _, marker, remainder = comment_source.partition("<!--")
-            in_comment = bool(marker) and "-->" not in remainder
-            if line.lstrip().startswith("<!--"):
-                continue
-
-        # The protocol's heading and field start at column zero. This also
-        # excludes Markdown examples indented inside a list item.
-        heading = re.match(r"#{1,6}(?:[ \t]+|$)", line)
-        if heading:
-            in_verdict_section = bool(
-                re.fullmatch(r"##[ \t]+Review Verdict(?:[ \t]+#+)?[ \t]*", line)
-            )
-            if in_verdict_section:
-                if found_verdict_section:
-                    return False
-                found_verdict_section = True
-            continue
-
-        if in_verdict_section:
-            field = re.fullmatch(r"\*\*Verdict:\*\*(.*)", line)
-            if field:
-                verdicts.append(field[1].strip())
-
-    return verdicts == ["APPROVED"]
-
-
 def find_review_approvals(reviews_dir: Path, wave: str) -> dict:
     """Find review files with a structured APPROVED verdict for a wave."""
     approvals = {"pe_approved": None, "arch_approved": None}
     
+    protect_legacy_override(reviews_dir)
     if not reviews_dir.exists():
         return approvals
     
     for review_file in reviews_dir.glob(f"{wave}-*.md"):
         name = review_file.name
-        content = review_file.read_text()
+        content = read_legacy_markdown(review_file)
         if has_approved_verdict(content):
             if "pe" in name:
                 approvals["pe_approved"] = str(review_file.relative_to(reviews_dir.parent.parent))
@@ -134,13 +80,23 @@ def find_review_approvals(reviews_dir: Path, wave: str) -> dict:
 def find_test_results(project_root: Path, wave_num: int) -> dict:
     """Find test results for a wave."""
     results_file = project_root / ".state" / "waves" / str(wave_num) / "test-results.json"
-    if results_file.exists():
-        try:
-            with open(results_file) as f:
-                return json.load(f)
-        except (json.JSONDecodeError, IOError):
-            pass
-    return {}
+    return read_legacy_test_results(results_file)
+
+
+def count_legacy_review_entries(path: Path) -> int:
+    protect_legacy_override(path)
+    if not path.exists():
+        return 0
+    count = 0
+    with path.open() as log:
+        for line in log:
+            count += 1
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            reject_named_evidence(record, path)
+    return count
 
 
 def build_provenance(project_root: Path) -> dict:
@@ -149,16 +105,22 @@ def build_provenance(project_root: Path) -> dict:
     design_dir = project_root / "design"
     reviews_dir = project_root / "docs" / "reviews"
     state_dir = project_root / ".state"
+    waves_dir = state_dir / "waves"
+    for path in (specs_dir, design_dir, reviews_dir, waves_dir):
+        protect_legacy_override(path)
     
     # Load DAG for wave information
     dag_file = state_dir / "dag.json"
     dag = {}
     if dag_file.exists():
+        protect_legacy_override(dag_file)
         try:
             with open(dag_file) as f:
                 dag = json.load(f)
         except (json.JSONDecodeError, IOError):
             pass
+    if "run_id" in dag:
+        raise StateError("A named DAG requires its matching --run identifier")
     
     # Map designs to waves
     design_to_wave = {}
@@ -171,6 +133,7 @@ def build_provenance(project_root: Path) -> dict:
     
     if specs_dir.exists():
         for spec_file in sorted(specs_dir.glob("*.md")):
+            protect_legacy_override(spec_file)
             spec_meta = parse_frontmatter(spec_file)
             spec_id = spec_meta.get("id", spec_file.stem)
             acs = extract_acceptance_criteria(spec_file)
@@ -181,6 +144,7 @@ def build_provenance(project_root: Path) -> dict:
                 # Find matching design
                 design_id = f"design-{spec_id}"
                 design_file = design_dir / f"{design_id}.md"
+                protect_legacy_override(design_file)
                 design_path = str(design_file.relative_to(project_root)) if design_file.exists() else None
                 
                 # Determine wave
@@ -191,8 +155,9 @@ def build_provenance(project_root: Path) -> dict:
                 impl_files = []
                 if wave_num:
                     changelist_file = state_dir / "waves" / str(wave_num) / "changelist.md"
+                    protect_legacy_override(changelist_file)
                     if changelist_file.exists():
-                        content = changelist_file.read_text()
+                        content = read_legacy_markdown(changelist_file)
                         # Extract file paths from changelist
                         impl_files = re.findall(r"`(src/[^`]+|infra/[^`]+)`", content)
                 
@@ -203,6 +168,8 @@ def build_provenance(project_root: Path) -> dict:
                     test_results = find_test_results(project_root, wave_num)
                     test_files = test_results.get("test_files", [])
                     test_result = test_results.get("result", "pending")
+                for path in (*impl_files, *test_files):
+                    protect_legacy_override(project_root / path)
                 
                 # Find reviews
                 reviews = {}
@@ -247,13 +214,12 @@ def build_provenance(project_root: Path) -> dict:
     
     # Count review iterations from logs
     total_iterations = 0
-    waves_dir = state_dir / "waves"
     if waves_dir.exists():
         for wave_dir in waves_dir.iterdir():
+            protect_legacy_override(wave_dir)
             if wave_dir.is_dir():
                 log_file = wave_dir / "review-log.jsonl"
-                if log_file.exists():
-                    total_iterations += sum(1 for _ in open(log_file))
+                total_iterations += count_legacy_review_entries(log_file)
     
     now = datetime.now(timezone.utc).isoformat()
     all_satisfied = all(ac["status"] == "satisfied" for ac in acceptance_criteria)
@@ -271,11 +237,34 @@ def build_provenance(project_root: Path) -> dict:
     return provenance
 
 
+def build_output(args: argparse.Namespace) -> tuple[dict, Path]:
+    if args.run is not None:
+        if args.output is not None:
+            raise StateError("--output cannot be used with --run")
+        context = RunContext(args.project_root, args.run)
+        with project_lock(context.project_root):
+            dag, digest = context.load_plan(require_approval=True, allow_complete=True)
+            out_path = context.check_state_path(context.provenance_file)
+            provenance = build_named_provenance(context, dag, digest)
+            if not args.dry_run:
+                atomic_write(out_path, json.dumps(provenance, indent=2) + "\n")
+        return provenance, out_path
+
+    out_path = args.output or (args.project_root / ".state" / "provenance.json")
+    if not args.dry_run:
+        protect_legacy_override(out_path)
+    provenance = build_provenance(args.project_root)
+    if not args.dry_run:
+        atomic_write(out_path.resolve(), json.dumps(provenance, indent=2) + "\n")
+    return provenance, out_path
+
+
 def main():
     parser = argparse.ArgumentParser(description="Build provenance.json from project structure")
     parser.add_argument(
         "--project-root", type=Path, required=True, help="Project root directory"
     )
+    parser.add_argument("--run", help="Named workflow run to collect")
     parser.add_argument(
         "--output", type=Path, default=None,
         help="Output path (default: <project-root>/.state/provenance.json)"
@@ -287,16 +276,15 @@ def main():
 
     args = parser.parse_args()
 
-    provenance = build_provenance(args.project_root)
-    output = json.dumps(provenance, indent=2)
+    try:
+        provenance, out_path = build_output(args)
+    except (StateError, OSError, UnicodeError) as error:
+        print(json.dumps({"success": False, "verdict": "INCOMPLETE", "errors": [str(error)]}))
+        sys.exit(1)
     
     if args.dry_run:
-        print(output)
+        print(json.dumps(provenance, indent=2))
     else:
-        out_path = args.output or (args.project_root / ".state" / "provenance.json")
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(output + "\n")
-        
         satisfied = sum(1 for ac in provenance["acceptance_criteria"] if ac["status"] == "satisfied")
         total = len(provenance["acceptance_criteria"])
         print(json.dumps({
