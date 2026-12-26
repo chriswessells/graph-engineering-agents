@@ -27,6 +27,11 @@ ARTIFACT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 PHASES = APPROVED_PHASES | {"draft", "in-review", "complete"}
 ARCHITECT_REVIEW_PROTOCOL = 1
+ARTIFACT_APPROVAL_PROTOCOL = 1
+ARTIFACT_REVIEW_ROLES = {
+    "spec": ("adversarial-reviewer",),
+    "design": ("adversarial-pe", "adversarial-architect"),
+}
 EXTERNAL_WAIT = "external-wait"
 
 
@@ -237,21 +242,28 @@ class RunContext:
                 f"{label} has a run, wave, or DAG digest mismatch (expected {self.run_id}:wave-{wave_number})"
             )
 
-    def artifact_record(self, kind: str, artifact_id: str) -> tuple[dict, dict, str]:
+    def read_artifact(self, kind: str, artifact_id: str) -> tuple[str, dict, str]:
+        if kind not in ARTIFACT_REVIEW_ROLES:
+            raise StateError(f"Invalid artifact kind: {kind!r}")
         if not isinstance(artifact_id, str) or not ARTIFACT_ID.fullmatch(artifact_id):
             raise StateError(f"Invalid {kind} ID: {artifact_id!r}")
         directory = "specs" if kind == "spec" else "design"
         relative = f"{directory}/{artifact_id}.md"
         path = self.confined_artifact(relative)
         try:
-            raw = path.read_bytes()
-            text = raw.decode("utf-8")
+            text = path.read_bytes().decode("utf-8")
         except (OSError, UnicodeError) as error:
             raise StateError(f"Cannot read {kind} {relative}: {error}") from error
         fields = read_markdown_fields(text, relative)
-        if fields.get("id") != artifact_id or fields.get("status") != "approved":
+        if fields.get("id") != artifact_id:
+            raise StateError(f"{relative} must have ID {artifact_id!r}")
+        return relative, fields, text
+
+    def artifact_record(self, kind: str, artifact_id: str) -> tuple[dict, dict, str]:
+        relative, fields, text = self.read_artifact(kind, artifact_id)
+        if fields.get("status") != "approved":
             raise StateError(f"{relative} must have ID {artifact_id!r} and status approved")
-        record = {"path": relative, "digest": hashlib.sha256(raw).hexdigest()}
+        record = {"path": relative, "digest": hashlib.sha256(text.encode("utf-8")).hexdigest()}
         if kind == "design":
             record["spec"] = fields.get("spec")
         else:
@@ -267,6 +279,70 @@ class RunContext:
             parse_criterion_requirements(fields, criteria, relative)
         return record, fields, text
 
+    def artifact_review_info(self, kind: str, artifact_id: str, text: str) -> dict:
+        """Return the review fingerprint and canonical role paths for an artifact."""
+        if self.run_id is None:
+            raise StateError("Artifact review evidence requires a named run")
+        lines = text.splitlines(keepends=True)
+        end = text.splitlines().index("---", 1)
+        for index in range(1, end):
+            if lines[index].startswith("status:"):
+                lines[index] = re.sub(r"^status:[^\r\n]*", "status: <reviewed>", lines[index])
+                break
+        digest = hashlib.sha256("".join(lines).encode("utf-8")).hexdigest()
+        directory = self.reviews_dir / "artifact-approvals" / kind / artifact_id
+        return {
+            "run_id": self.run_id,
+            "artifact_kind": kind,
+            "artifact_id": artifact_id,
+            "artifact_digest": digest,
+            "review_paths": {
+                role: (directory / f"{role}-{digest}.md").relative_to(self.project_root).as_posix()
+                for role in ARTIFACT_REVIEW_ROLES[kind]
+            },
+        }
+
+    def artifact_review_bindings(self, kind: str, artifact_id: str, text: str) -> dict:
+        review = self.artifact_review_info(kind, artifact_id, text)
+        paths = review.pop("review_paths")
+        bindings = {}
+        for role, relative in paths.items():
+            label = f"{kind} {artifact_id!r} review by {role}"
+            try:
+                path = self.check_state_path(self.project_root / relative)
+                if not path.is_file():
+                    raise StateError(f"Missing or stale approval; expected current digest report at {relative}")
+                raw = path.read_bytes()
+                report = raw.decode("utf-8")
+                fields = read_markdown_fields(report, relative)
+                identity = {**review, "review_role": role}
+                for key, expected in identity.items():
+                    if fields.get(key) != expected:
+                        raise StateError(f"{key} mismatch in {relative} (expected {expected!r})")
+                body = report.splitlines()
+                visible = [line.rstrip(" \t") for line in body[body.index("---", 1) + 1:] if line.strip()]
+                if (
+                    visible[:2] != ["## Review Verdict", "**Verdict:** APPROVED"]
+                    or not named_provenance_module().has_approved_verdict(report)
+                ):
+                    raise StateError(f"Expected exact structured APPROVED verdict in {relative}")
+            except (StateError, OSError, UnicodeError) as error:
+                raise StateError(f"{label}: {error}") from error
+            bindings[role] = {"path": relative, "sha256": hashlib.sha256(raw).hexdigest()}
+        return bindings
+
+    def check_artifact_review_bindings(
+        self, dag: dict, kind: str, artifact_id: str, text: str,
+    ) -> None:
+        expected = self.artifact_review_bindings(kind, artifact_id, text)
+        by_id = dag["artifact_approval_reviews"].get(kind)
+        saved = by_id.get(artifact_id) if isinstance(by_id, dict) else None
+        for role, binding in expected.items():
+            if not isinstance(saved, dict) or saved.get(role) != binding:
+                raise StateError(f"{kind} {artifact_id!r} review by {role}: saved report binding mismatch")
+        if saved != expected:
+            raise StateError(f"{kind} {artifact_id!r} review bindings contain unexpected reviewer roles")
+
     def check_plan(self, dag: dict) -> None:
         if self.run_id is None or dag.get("run_id") != self.run_id:
             raise StateError(f"DAG run identity mismatch (expected {self.run_id!r})")
@@ -274,6 +350,16 @@ class RunContext:
             type(dag["approval_protocol"]) is not int or dag["approval_protocol"] != ARCHITECT_REVIEW_PROTOCOL
         ):
             raise StateError("Invalid named DAG approval protocol")
+        uses_artifact_reviews = "artifact_approval_protocol" in dag
+        if uses_artifact_reviews and (
+            type(dag["artifact_approval_protocol"]) is not int
+            or dag["artifact_approval_protocol"] != ARTIFACT_APPROVAL_PROTOCOL
+            or dag.get("approval_protocol") != ARCHITECT_REVIEW_PROTOCOL
+            or not isinstance(dag.get("artifact_approval_reviews"), dict)
+        ):
+            raise StateError("Invalid named DAG artifact approval protocol or bindings")
+        if not uses_artifact_reviews and "artifact_approval_reviews" in dag:
+            raise StateError("Named DAG has artifact approval bindings without their protocol")
         errors = dag_shape_errors(dag, self.state_dir.relative_to(self.project_root).as_posix())
         if not errors:
             errors = detect_cycles(dag["waves"]) + check_wave_ordering(dag["waves"])
@@ -291,6 +377,8 @@ class RunContext:
         requirements_by_spec = {}
         for spec_id, saved in specs.items():
             current, fields, content = self.artifact_record("spec", spec_id)
+            if uses_artifact_reviews:
+                self.check_artifact_review_bindings(dag, "spec", spec_id, content)
             if current != saved:
                 raise StateError(f"Spec {spec_id!r} no longer matches the reviewed scope")
             if "evidence_requirements" in fields:
@@ -299,10 +387,16 @@ class RunContext:
                 )
         design_specs = []
         for design_id, saved in designs.items():
-            current, _, _ = self.artifact_record("design", design_id)
+            current, _, content = self.artifact_record("design", design_id)
+            if uses_artifact_reviews:
+                self.check_artifact_review_bindings(dag, "design", design_id, content)
             if current != saved:
                 raise StateError(f"Design {design_id!r} no longer matches the reviewed scope")
             design_specs.append(current["spec"])
+        if uses_artifact_reviews:
+            reviews = dag["artifact_approval_reviews"]
+            if set(reviews) != {"spec", "design"} or set(reviews["spec"]) != set(specs) or set(reviews["design"]) != set(designs):
+                raise StateError("Named DAG artifact approval bindings do not match the selected scope")
         if len(design_specs) != len(specs) or set(design_specs) != specs.keys():
             raise StateError("Named DAG requires one selected design per selected spec")
         planned = [design for wave in dag["waves"] for design in wave["designs"]]

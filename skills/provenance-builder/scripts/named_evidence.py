@@ -11,10 +11,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "dag-planner" / "scripts"))
 from dag_state import _reject_nonfinite, _unique_object
 from criterion_requirements import observation_overlap, requirements_for_wave
+from review_verdict import read_review_verdict
 from run_context import RunContext, StateError, read_markdown_fields
 
 DIGEST = re.compile(r"[0-9a-f]{64}")
 FILE_CATEGORIES = ("deliverables", "implementation", "tests")
+WAVE_REVIEW_ROLES = ("pe", "arch", "prose")
 
 
 def _sha(content: bytes) -> str:
@@ -212,8 +214,8 @@ def _identity(context: RunContext, digest: str, wave_number: int) -> dict:
 def _purpose(role: str | None = None, iteration: int | None = None) -> dict:
     if role is None and iteration is None:
         return {"purpose": "tests"}
-    if role not in {"pe", "arch"} or type(iteration) is not int or iteration < 1:
-        raise StateError("Review capture requires a role (pe or arch) and a positive iteration")
+    if role not in WAVE_REVIEW_ROLES or type(iteration) is not int or iteration < 1:
+        raise StateError("Review capture requires a role (pe, arch, or prose) and a positive iteration")
     return {"purpose": "review", "review_role": role, "review_iteration": iteration}
 
 
@@ -315,6 +317,10 @@ def _report_fields(
     context.require_binding(fields, wave, digest, label, markdown=True)
     if fields.get("review_role") != role or fields.get("review_iteration") != str(iteration):
         raise StateError(f"{label} has a review role or iteration mismatch")
+    if role == "prose" and read_review_verdict(text, starts_body=True) not in {"APPROVED", "NEEDS_REVISION"}:
+        raise StateError(
+            f"{label} must begin its body with a structured prose verdict (APPROVED or NEEDS_REVISION)"
+        )
     return fields
 
 
@@ -338,12 +344,23 @@ def _receipt(
     return path, _canonical(record)
 
 
+def resolve_staged_report(context: RunContext, report_path: str) -> Path:
+    """Resolve an operator's staged input and explain the boundary on failure."""
+    try:
+        return context.confined_artifact(report_path)
+    except StateError as error:
+        raise StateError(
+            f"{error}; stage the report at a checkout-relative path inside the checkout "
+            "and outside .state/ and .git/"
+        ) from error
+
+
 def register_report(
     context: RunContext, dag: dict, digest: str, wave: int, snapshot: str, report_path: str,
     *, role: str | None = None, iteration: int | None = None,
 ) -> dict:
     purpose = _purpose(role, iteration)
-    report = context.confined_artifact(report_path)
+    report = resolve_staged_report(context, report_path)
     raw = report.read_bytes()
     fields = _report_fields(context, digest, wave, raw, report_path, role=role, iteration=iteration)
     if fields.get("snapshot_id") != snapshot:

@@ -67,7 +67,7 @@ def approve_named_dag(context: RunContext, expected_digest: str) -> dict:
         if not has_approval(dag, digest, allow_complete=True):
             if progressed:
                 raise StateError("Cannot approve an unsealed progressed named run")
-            if "approval_protocol" not in dag:
+            if "artifact_approval_protocol" not in dag:
                 raise StateError("Regenerate this older unsealed named DAG with its selectors before review and approval")
             dag["approval_review"] = context.architect_review_binding(digest)
             dag["status"] = "approved"

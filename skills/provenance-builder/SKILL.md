@@ -25,8 +25,10 @@ For a named wave that has started, update its changelist to include the
 implementation files and every declared deliverable. Prepare the applicable
 test files, then capture before quality checks or review begin. Repeat
 `--test-file` for all applicable test paths relative to the checkout. For
-reviews, choose a role (`pe` or `arch`) and an iteration higher than every
-published review for that role.
+reviews, choose `pe` for `adversarial-pe`, `arch` for `adversarial-architect`,
+or `prose` for `adversarial-reviewer`. Use an iteration higher than every
+published review for that role. For a prose or mixed wave, capture the prose
+review separately from the technical reviews.
 
 ```bash
 python3 "$SKILL_DIR/scripts/record-evidence.py" \
@@ -37,30 +39,61 @@ python3 "$SKILL_DIR/scripts/record-evidence.py" \
   --project-root "$CHECKOUT" --run "$RUN_ID" --wave 1 \
   capture --test-file tests/test_session_guide.py \
   --review-role pe --review-iteration 1
+
+python3 "$SKILL_DIR/scripts/record-evidence.py" \
+  --project-root "$CHECKOUT" --run "$RUN_ID" --wave 1 \
+  capture --test-file tests/test_session_guide.py \
+  --review-role prose --review-iteration 1
 ```
 
-Give each agent its separate capture. Stage its actual report at a checkout-relative
-path outside the canonical evidence locations. The quality JSON and review Markdown
-frontmatter both carry the returned `run_id`, numeric `wave`, `dag_digest`, and
-`snapshot_id`. Quality JSON also carries the actual `result` and `test_files`.
-Review frontmatter also carries `review_role` and numeric `review_iteration`, and
-the Markdown body carries the structured verdict. Register the reports separately:
+#### Stage reports
+
+From the checkout root, create a temporary directory for the actual reports.
+
+```bash
+cd "$CHECKOUT"
+stage="$(mktemp -d .graph-reports.XXXXXX)"
+```
+
+Give each agent its separate capture and report path under `"$stage"`.
+Registration accepts checkout-relative report paths inside the checkout and
+outside `.state/` and `.git/`. This includes the restriction on noncanonical
+paths inside `.state/`.
+If a staging path is rejected, use the temporary directory and pass the report's
+new checkout-relative path.
+
+The quality JSON and review Markdown frontmatter both carry the returned
+`run_id`, numeric `wave`, `dag_digest`, and `snapshot_id`. Quality JSON also
+carries the actual `result` and `test_files`. Review frontmatter also carries
+`review_role` and numeric `review_iteration`. Start the prose review body with
+`## Review Verdict`, followed by `**Verdict:** APPROVED` or
+`**Verdict:** NEEDS_REVISION` as the next nonblank line, matching the actual
+verdict. Set the snapshot variables from the corresponding capture outputs and
+register the reports separately.
 
 ```bash
 python3 "$SKILL_DIR/scripts/record-evidence.py" \
   --project-root "$CHECKOUT" --run "$RUN_ID" --wave 1 \
-  record-tests --snapshot "$QUALITY_SNAPSHOT" --report staged-quality.json
+  record-tests --snapshot "$QUALITY_SNAPSHOT" --report "$stage/quality.json"
 
 python3 "$SKILL_DIR/scripts/record-evidence.py" \
   --project-root "$CHECKOUT" --run "$RUN_ID" --wave 1 \
-  record-review --snapshot "$REVIEW_SNAPSHOT" --role pe --iteration 1 \
-  --report staged-review.md
+  record-review --snapshot "$PE_SNAPSHOT" --role pe --iteration 1 \
+  --report "$stage/pe.md"
+
+python3 "$SKILL_DIR/scripts/record-evidence.py" \
+  --project-root "$CHECKOUT" --run "$RUN_ID" --wave 1 \
+  record-review --snapshot "$PROSE_SNAPSHOT" --role prose --iteration 1 \
+  --report "$stage/prose.md"
 ```
 
-Set the snapshot variables from the corresponding capture outputs. Keep covered
-files stable during checks and review. Registration rechecks live scope and bytes
-before it publishes the report. If the scope or a covered file changes, capture
-the current files and rerun the affected checks or review before registering.
+Keep covered files stable during checks and review. Registration rechecks live
+scope and bytes before it publishes the report. If the scope or a covered file
+changes, capture the current files and rerun the affected checks or review before
+registering. The prose report is published at
+`.state/runs/<id>/reviews/wave-<n>-prose-<iteration>.md` as supplemental evidence.
+Address blocking prose findings in the review loop. Technical approval from PE
+or architect is still required for completion, including for prose-only waves.
 
 ### Capture and Register Criterion Evidence
 
@@ -83,7 +116,8 @@ python3 "$SKILL_DIR/scripts/record-evidence.py" \
   --review-role pe
 ```
 
-Stage each actual report at a checkout-relative path. Copy the capture's
+Use the same [temporary report staging procedure](#stage-reports) for criterion
+reports. Copy the capture's
 `run_id`, numeric `wave`, `dag_digest`, `criterion_id`, `item_id`, `evidence_type`,
 `artifact_path`, numeric `attempt`, and `snapshot_id` into the report. The test
 report is JSON and includes the actual `result` (`pass` or `fail`). The observation
@@ -99,12 +133,12 @@ staged reports:
 python3 "$SKILL_DIR/scripts/record-evidence.py" \
   --project-root "$CHECKOUT" --run "$RUN_ID" --wave 1 \
   record-item --criterion session-guide/AC-1 --item protocol --attempt 1 \
-  --snapshot "$PROTOCOL_SNAPSHOT" --report staged-protocol.json
+  --snapshot "$PROTOCOL_SNAPSHOT" --report "$stage/protocol.json"
 
 python3 "$SKILL_DIR/scripts/record-evidence.py" \
   --project-root "$CHECKOUT" --run "$RUN_ID" --wave 1 \
   record-item --criterion session-guide/AC-5 --item before-after --attempt 1 \
-  --snapshot "$OBSERVATION_SNAPSHOT" --report staged-observation-review.md
+  --snapshot "$OBSERVATION_SNAPSHOT" --report "$stage/observation-review.md"
 ```
 
 Registration checks the captured paths and contents and publishes the item's

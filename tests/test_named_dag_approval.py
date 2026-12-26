@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import shutil
 
 import pytest
 
@@ -131,6 +132,9 @@ def old_draft(root):
     _, dag = prepare_plan(root)
     old_definition = json.loads(dag.read_bytes())
     old_definition.pop("approval_protocol")
+    old_definition.pop("artifact_approval_protocol")
+    old_definition.pop("artifact_approval_reviews")
+    shutil.rmtree(dag.parent / "reviews/artifact-approvals")
     dag.write_text(json.dumps(old_definition))
     return dag, old_definition, success(root, VALIDATE, RUN)["digest"]
 
@@ -147,7 +151,7 @@ def test_historical_approval_remains_usable_without_upgrading_its_definition(pro
     assert success(project_root, PLAN, RUN)["approval_review_status"] == "historical_unbound"
     assert success(project_root, APPROVE, RUN, "--expected-digest", digest)["approval_review_status"] == "historical_unbound"
     retry = success(project_root, PLAN, RUN, "--spec", "guide", "--design", "design-guide",
-                    "--deliverable", "design-guide=docs/guide.md")
+                    "--deliverable", "design-guide=docs/guide.md", seed_approvals=False)
     assert retry["digest"] == digest
     assert snapshot(dag.parent) == previous
 

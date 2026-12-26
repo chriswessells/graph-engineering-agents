@@ -20,7 +20,9 @@ Set `SKILL_DIR` to the directory containing this `SKILL.md` before running
 these commands. Run them from the target project root.
 
 For one issue in an existing checkout, use `--run <id>` on planner commands and
-explicit `--spec` and `--design` selection at creation. See the
+explicit `--spec` and `--design` selection at creation. Before planning a new
+named run, [record the spec and design verdicts](artifact-approvals.md) for the
+reviewed content. See the
 [named-run workflow](named-runs.md) for selectors, approval, and read-only resume.
 
 ### Generate DAG
@@ -83,6 +85,10 @@ New named plans use `approval_protocol: 1`. The named approver requires the arch
 
 The named result and resume output include `approval_review_status` and `approval_review`. A current binding reports `bound` and includes the review path and exact file SHA-256. An unsealed plan reports `not_approved`. An existing seal created before review binding reports `historical_unbound` and retains its original approval. Regenerate an older unsealed named draft using its selectors before review. Omit `--run` to use the legacy approval interface.
 
+New named plans also bind the spec and design approval reports into the plan
+digest. Preserve those reports after sealing. Historical named seals keep the
+approval rules under which they were created.
+
 ## DAG Lifecycle
 
 1. Generate DAG → status: `draft`
@@ -96,6 +102,6 @@ Named-run scripts can leave the saved plan status at `approved` throughout execu
 ## Rules
 
 - Initiation and activation accept `approved` or `executing` plans with a matching approval digest.
-- Before any wave has started, a changed plan requires validation and fresh architect approval. An existing unstarted plan without an approval digest can be reviewed and approved in place.
-- If any wave has started, use a separate project root with fresh run state for a changed plan or for a legacy run whose status records lack a DAG digest. Preserve the existing run and its evidence.
+- Before any wave has started, a changed plan requires validation and fresh architect approval. A draft using the current approval rules can receive its first approval in place.
+- If any wave has started, use a new run ID for a changed named plan. For a changed legacy plan or a legacy run whose status records lack a DAG digest, use a separate project root with fresh run state. Preserve the existing run and its evidence.
 - See `steering/dag-format.md` for the full schema

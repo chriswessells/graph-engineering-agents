@@ -14,6 +14,7 @@ SKILLS = Path(__file__).parent.parent / "skills"
 PLAN = "dag-planner/scripts/generate-dag.py"
 VALIDATE = "dag-planner/scripts/validate-dag.py"
 APPROVE = "dag-planner/scripts/approve-dag.py"
+REVIEW_ARTIFACT = "dag-planner/scripts/review-artifact.py"
 INITIATE = "wave-coordinator/scripts/generate-wave-initiation.py"
 STATUS = "state-update/scripts/update-wave-status.py"
 LOG = "state-update/scripts/append-review-log.py"
@@ -31,7 +32,16 @@ def command(root, script, run, *args):
     return subprocess.run([*invocation, *args], capture_output=True, text=True)
 
 
-def success(root, script, run, *args):
+def success(root, script, run, *args, seed_approvals=True):
+    if seed_approvals and script == PLAN and run is not None:
+        kinds = {"--spec": "spec", "--design": "design"}
+        for option, artifact_id in zip(args, args[1:]):
+            if option in kinds:
+                review = success(root, REVIEW_ARTIFACT, run, "--kind", kinds[option],
+                                 "--artifact-id", artifact_id)
+                for role, path in review["review_paths"].items():
+                    if not (root / path).exists():
+                        write_artifact_review(root, review, role)
     result = command(root, script, run, *args)
     assert result.returncode == 0, result.stdout + result.stderr
     return json.loads(result.stdout)
@@ -78,6 +88,16 @@ def write_artifact(root, relative, contents):
 
 def markdown_frontmatter(fields):
     return "---\n" + "".join(f"{key}: {value}\n" for key, value in fields.items()) + "---\n"
+
+
+def write_artifact_review(root, review, role, *, verdict="APPROVED", fields=None, notes=""):
+    identity = {key: review[key] for key in ("run_id", "artifact_kind", "artifact_id", "artifact_digest")}
+    identity.update(review_role=role)
+    identity.update(fields or {})
+    return write_artifact(
+        root, review["review_paths"][role],
+        f"{markdown_frontmatter(identity)}\n## Review Verdict\n\n**Verdict:** {verdict}\n{notes}",
+    )
 
 
 def write_architect_dag_review(

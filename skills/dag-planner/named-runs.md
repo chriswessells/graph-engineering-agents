@@ -11,7 +11,7 @@ Use a named run for each issue when a checkout holds work from several issues. T
 
 ## Plan and approve
 
-From the checkout, set `SKILLS_DIR` to the directory that contains the installed `dag-planner`, `wave-coordinator`, `state-update`, and `provenance-builder` skills. In this repository, use `$PWD/skills`.
+From the checkout, set `SKILLS_DIR` to the directory that contains the installed `dag-planner`, `wave-coordinator`, `state-update`, and `provenance-builder` skills. In this repository, use `$PWD/skills`. For a new run, [record the approvals for the selected spec and design versions](artifact-approvals.md) before generating the DAG.
 
 ```bash
 CHECKOUT="$PWD"
@@ -111,11 +111,11 @@ if __name__ == "__main__":
     test_session_guide()
 ```
 
-Capture the test and review snapshots with the commands below before quality runs `python3 tests/test_session_guide.py` and reviewers start their checks. Ask `adversarial-reviewer` to verify that the guide meets the prose criterion, and obtain a structured wave review from `adversarial-pe` for named provenance. Register the actual quality result and PE review, then build, validate, and complete the wave with the normal commands below.
+Capture the test and review snapshots with the commands below before quality runs `python3 tests/test_session_guide.py` and reviewers start their checks. Ask `adversarial-reviewer` to verify that the guide meets the prose criterion and obtain a separate structured wave review from `adversarial-pe` for named provenance. Register the actual quality, prose, and PE reports, then build, validate, and complete the wave with the normal commands below. A mixed wave uses the same separate captures and reports alongside any other reviews its changes require.
 
 ### Capture, register, and complete
 
-Prepare the applicable test files, then capture the wave's files separately before quality checks and review begin. Use `--test-file` for every applicable test file. For a review, capture both the role and the numeric iteration. Choose a higher iteration than every published review for that role.
+Prepare the applicable test files, then capture the wave's files separately before quality checks and review begin. Use `--test-file` for every applicable test file. For a review, capture both the role and the numeric iteration. Choose a higher iteration than every published review for that role. Use `prose` for `adversarial-reviewer`, `pe` for `adversarial-pe`, and `arch` for `adversarial-architect`.
 
 ```bash
 run_step provenance-builder/scripts/record-evidence.py --wave 1 \
@@ -123,9 +123,19 @@ run_step provenance-builder/scripts/record-evidence.py --wave 1 \
 run_step provenance-builder/scripts/record-evidence.py --wave 1 \
   capture --test-file tests/test_session_guide.py \
   --review-role pe --review-iteration 1
+run_step provenance-builder/scripts/record-evidence.py --wave 1 \
+  capture --test-file tests/test_session_guide.py \
+  --review-role prose --review-iteration 1
 ```
 
-Give each agent its capture output. Stage actual reports at checkout-relative paths, such as `staged-quality.json` and `staged-review.md`, distinct from their canonical locations. Use the fields returned by the appropriate capture. Record `pass` only after a passing quality verdict.
+From the checkout root, create a temporary staging directory for the actual reports.
+
+```bash
+cd "$CHECKOUT"
+stage="$(mktemp -d .graph-reports.XXXXXX)"
+```
+
+Give each agent its capture output and its own report path under `"$stage"`. The examples below use `quality.json`, `pe.md`, and `prose.md`. Registration requires checkout-relative paths inside the checkout and outside `.state/` and `.git/`. If registration rejects a report path, copy the staged report into the temporary directory and pass the new checkout-relative path. Use the fields returned by the appropriate capture. Record `pass` only after a passing quality verdict.
 
 ```json
 {
@@ -138,19 +148,22 @@ Give each agent its capture output. Stage actual reports at checkout-relative pa
 }
 ```
 
-In the staged Markdown review, include `run_id`, numeric `wave`, `dag_digest`, `snapshot_id`, `review_role`, and numeric `review_iteration` in the frontmatter. Use the review's own snapshot ID and the usual review verdict section with its actual `**Verdict:**` field.
+In each staged Markdown review, include `run_id`, numeric `wave`, `dag_digest`, `snapshot_id`, `review_role`, and numeric `review_iteration` in the frontmatter. Use the review's own snapshot ID. Start the prose review body with `## Review Verdict`, followed by `**Verdict:** APPROVED` or `**Verdict:** NEEDS_REVISION` as the next nonblank line, according to the reviewer's actual verdict. Address blocking prose findings in the review loop.
 
 After the checks finish, set the snapshot variables from their respective capture outputs and register each report:
 
 ```bash
 run_step provenance-builder/scripts/record-evidence.py --wave 1 \
-  record-tests --snapshot "$QUALITY_SNAPSHOT" --report staged-quality.json
+  record-tests --snapshot "$QUALITY_SNAPSHOT" --report "$stage/quality.json"
 run_step provenance-builder/scripts/record-evidence.py --wave 1 \
-  record-review --snapshot "$REVIEW_SNAPSHOT" --role pe --iteration 1 \
-  --report staged-review.md
+  record-review --snapshot "$PE_SNAPSHOT" --role pe --iteration 1 \
+  --report "$stage/pe.md"
+run_step provenance-builder/scripts/record-evidence.py --wave 1 \
+  record-review --snapshot "$PROSE_SNAPSHOT" --role prose --iteration 1 \
+  --report "$stage/prose.md"
 ```
 
-Registration verifies the captured file set and contents, then publishes the reports to `.state/runs/issue-12/waves/1/test-results.json` and `.state/runs/issue-12/reviews/wave-1-pe-1.md`. Keep covered files stable while agents check them. If registration reports changed paths, capture the current files and rerun the affected checks before recording fresh evidence. The latest review iteration for each role determines its approval evidence.
+Registration verifies the captured file set and contents, then publishes `test-results.json` under `.state/runs/issue-12/waves/1/` and `wave-1-pe-1.md` and `wave-1-prose-1.md` under `.state/runs/issue-12/reviews/`. Keep covered files stable while agents check them. If registration reports changed paths, capture the current files and rerun the affected checks before recording fresh evidence. Prose review evidence is supplemental. Wave completion requires registered PE or architect approval, including for a documentation-only wave. The latest review iteration for each technical role determines its approval evidence.
 
 If a spec declares criterion-specific items, [capture and register each item](../provenance-builder/SKILL.md#capture-and-register-criterion-evidence) in addition to the base wave evidence. Address it by full criterion ID (`session-guide/AC-5`) and item ID (`before-after`). An approved observation can document deviations or incomplete trials. Its review is maintained separately from the observation artifact. Missing, stale, or unsuccessful item evidence appears against its own criterion in live validation, including when validating previously saved provenance without rebuilding.
 
