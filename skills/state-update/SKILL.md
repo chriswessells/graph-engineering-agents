@@ -43,6 +43,10 @@ python3 "$SKILL_DIR/scripts/update-wave-status.py" \
 
 **Invalid transitions are rejected with exit code 1.**
 
+Every transition to `active`, including direct activation and resumption, checks the current DAG's approval and the declared prerequisite wave status files. A readiness failure exits nonzero and leaves the status artifact untouched. Activation records the approved DAG's `dag_digest` in the wave status and uses the approved design assignments.
+
+Direct activation is supported when no initiation file exists. If one exists, its frontmatter must carry the current plan's `dag_digest`. Regenerate the initiation file before activating if its digest is missing or differs.
+
 **Output:** JSON with `success`, `wave`, `previous_status`, `new_status`, `timestamp`.
 
 ### Append Review Log

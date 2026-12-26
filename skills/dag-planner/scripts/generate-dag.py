@@ -12,6 +12,8 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+from dag_state import StateError, atomic_write, dag_output_path, dag_path, progressed_waves, project_lock
+
 
 def parse_frontmatter(file_path: Path) -> dict:
     """Extract YAML frontmatter from a markdown file as a simple dict."""
@@ -207,9 +209,26 @@ def main():
     if args.dry_run:
         print(output)
     else:
-        out_path = args.output or (args.project_root / ".state" / "dag.json")
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(output + "\n")
+        canonical_path = dag_path(args.project_root)
+        out_path = args.output or canonical_path
+        try:
+            with project_lock(args.project_root):
+                destination, is_canonical = dag_output_path(args.project_root, out_path)
+                canonical = dag_path(args.project_root.resolve())
+                is_hardlink = not is_canonical and (
+                    destination.exists() and canonical.exists() and destination.samefile(canonical)
+                )
+                if (is_canonical or is_hardlink) and progressed_waves(args.project_root):
+                    raise StateError(
+                        "Cannot regenerate the current DAG after wave execution has started; "
+                        "use --output for a separate candidate"
+                    )
+                if is_hardlink:
+                    raise StateError("DAG output is a hard link to the current DAG; use its canonical path")
+                atomic_write(destination, output + "\n")
+        except (StateError, OSError, RuntimeError) as error:
+            print(json.dumps({"verdict": "ERROR", "error": str(error)}))
+            sys.exit(1)
         print(json.dumps({
             "success": True,
             "output": str(out_path),

@@ -34,7 +34,7 @@ python3 "$SKILL_DIR/scripts/generate-dag.py" \
 - Reads all `*.md` files in `design/` with `status: approved` in frontmatter
 - Groups independent designs into waves using topological sort
 - Respects `depends_on` fields in design frontmatter
-- Writes to `.state/dag.json` (or custom path with `--output`)
+- Writes to `.state/dag.json`. Use `--output` to save a candidate at a separate path. The generator rejects destinations that resolve to another run's canonical DAG or to canonical wave artifacts.
 - `--dry-run` prints to stdout without writing
 
 **Output:** JSON with `success`, `output` path, `waves` count, `designs` count.
@@ -57,21 +57,35 @@ python3 "$SKILL_DIR/scripts/validate-dag.py" \
 5. At least one wave exists
 6. Initiation file paths are correctly formatted
 
-**Output:** JSON with `verdict` (VALID/INVALID), `errors[]`, `warnings[]`, `wave_count`, `total_designs`.
+**Output:** JSON with `verdict` (VALID/INVALID), `errors[]`, `warnings[]`, `wave_count`, `total_designs`, and `digest` for a valid plan.
 
 **Exit codes:** 0 = VALID, 1 = INVALID or error.
+
+### Record DAG Approval
+
+Give the architect the validated DAG and its `digest`. After the architect records an `APPROVED` verdict for that digest, use the reviewed digest to approve `.state/dag.json`:
+
+```bash
+python3 "$SKILL_DIR/scripts/approve-dag.py" \
+  --project-root <path> \
+  --expected-digest <reviewed-digest>
+```
+
+The script validates the current plan again and exits nonzero if its digest differs from the reviewed digest. It records `approval_digest`, `approved_at`, and the `approved` status together. Repeating approval for the same already-approved plan preserves its existing approval.
+
+**Output:** JSON with `success`, `digest`, `approved_at`, and `output`.
 
 ## DAG Lifecycle
 
 1. Generate DAG → status: `draft`
 2. Submit for review → status: `in-review`
-3. Architect approves → status: `approved` (frozen)
+3. Record the architect's approval with `approve-dag.py` → status: `approved` (frozen)
 4. Execution begins → status: `executing`
 5. All waves complete → status: `complete`
 
 ## Rules
 
-- A DAG is frozen once approved — wave definitions cannot change
-- Wave statuses update during execution but structure does not
-- If structural changes are needed, the DAG must be regenerated and re-reviewed
+- Initiation and activation accept `approved` or `executing` plans with a matching approval digest.
+- Before any wave has started, a changed plan requires validation and fresh architect approval. An existing unstarted plan without an approval digest can be reviewed and approved in place.
+- If any wave has started, use a separate project root with fresh run state for a changed plan or for a legacy run whose status records lack a DAG digest. Preserve the existing run and its evidence.
 - See `steering/dag-format.md` for the full schema

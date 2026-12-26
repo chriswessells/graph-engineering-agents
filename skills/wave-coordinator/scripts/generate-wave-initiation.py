@@ -10,14 +10,8 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-
-def load_dag(project_root: Path) -> dict:
-    """Load the DAG file."""
-    dag_file = project_root / ".state" / "dag.json"
-    if not dag_file.exists():
-        return {}
-    with open(dag_file) as f:
-        return json.load(f)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "dag-planner" / "scripts"))
+from dag_state import StateError, atomic_write, project_lock, require_wave_ready, wave_initiation_path
 
 
 def load_lessons(project_root: Path) -> str:
@@ -49,19 +43,9 @@ def get_prior_wave_lessons(project_root: Path, wave_num: int) -> str:
 
 def generate_initiation(project_root: Path, wave_num: int) -> str:
     """Generate the initiation markdown content."""
-    dag = load_dag(project_root)
+    wave_data, digest = require_wave_ready(project_root, wave_num)
     now = datetime.now(timezone.utc).isoformat()
-    
-    # Find wave in DAG
-    wave_data = None
-    for wave in dag.get("waves", []):
-        if wave["id"] == f"wave-{wave_num}":
-            wave_data = wave
-            break
-    
-    if not wave_data:
-        return f"Error: wave-{wave_num} not found in DAG"
-    
+
     designs = wave_data.get("designs", [])
     depends_on = wave_data.get("depends_on", [])
     
@@ -84,6 +68,7 @@ wave: {wave_num}
 status: pending
 designs: [{', '.join(designs)}]
 depends_on: [{', '.join(depends_on)}]
+dag_digest: {digest}
 created_at: {now}
 ---
 
@@ -132,18 +117,19 @@ def main():
 
     args = parser.parse_args()
 
-    content = generate_initiation(args.project_root, args.wave)
-    
-    if content.startswith("Error:"):
-        print(json.dumps({"success": False, "error": content}))
+    try:
+        with project_lock(args.project_root):
+            content = generate_initiation(args.project_root, args.wave)
+            if not args.dry_run:
+                out_path = wave_initiation_path(args.project_root, args.wave)
+                atomic_write(out_path, content)
+    except (StateError, OSError) as error:
+        print(json.dumps({"success": False, "error": str(error)}))
         sys.exit(1)
-    
+
     if args.dry_run:
         print(content)
     else:
-        out_path = args.project_root / ".state" / "waves" / str(args.wave) / "initiation.md"
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(content)
         print(json.dumps({
             "success": True,
             "output": str(out_path),

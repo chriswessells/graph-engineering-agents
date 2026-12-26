@@ -27,7 +27,9 @@ For a focused request, delegate the relevant step without starting a full DAG.
    `adversarial-architect`. Approve a design only after both approve.
 3. **DAG.** Use `dag-planner` to generate and validate the DAG. Ask
    `adversarial-architect` to review the dependencies, wave ownership, and exit
-   criteria before approving the plan.
+   criteria for the validated plan and record its `digest` with the verdict.
+   After approval, run `approve-dag.py` with that `--expected-digest` before
+   starting execution.
 4. **Execution.** Start a wave only after its dependencies complete. Use
    `wave-coordinator` to generate the initiation artifact and `state-update` to
    mark the wave active. Assign implementation to `coder`, then testing to
