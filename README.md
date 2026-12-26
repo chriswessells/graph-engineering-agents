@@ -29,8 +29,11 @@ python3 scripts/install-codex.py --global
 
 Global mode copies roles to `~/.codex/agents/` and skills, scripts, and steering
 references to `~/.agents/skills/`. Open a fresh Codex session in the project
-where you want to use `$graph-orchestrator`. Both install modes skip identical
-files and stop before copying if any destination conflicts.
+where you want to use `$graph-orchestrator`. Rerun either install command to
+add missing bundle files and overwrite changed bundle files, including local
+edits to those files. The installer skips identical files and rejects symlinks
+and incompatible path types before copying. Use `--dry-run` to preview additions
+and updates.
 
 Try a delegation smoke test:
 
