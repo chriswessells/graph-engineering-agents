@@ -20,6 +20,7 @@ from named_provenance import (
     reject_named_evidence,
 )
 from dag_state import atomic_write, project_lock
+from named_evidence import archive_and_publish_provenance
 from run_context import RunContext, StateError, protect_legacy_override
 
 
@@ -247,7 +248,7 @@ def build_output(args: argparse.Namespace) -> tuple[dict, Path]:
             out_path = context.check_state_path(context.provenance_file)
             provenance = build_named_provenance(context, dag, digest)
             if not args.dry_run:
-                atomic_write(out_path, json.dumps(provenance, indent=2) + "\n")
+                archive_and_publish_provenance(context, json.dumps(provenance, indent=2) + "\n")
         return provenance, out_path
 
     out_path = args.output or (args.project_root / ".state" / "provenance.json")

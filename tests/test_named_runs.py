@@ -19,6 +19,9 @@ STATUS = "state-update/scripts/update-wave-status.py"
 LOG = "state-update/scripts/append-review-log.py"
 BUILD = "provenance-builder/scripts/build-provenance.py"
 VERIFY = "provenance-builder/scripts/validate-provenance.py"
+RECORD = "provenance-builder/scripts/record-evidence.py"
+TEST_FILE = "tests/test_fixture.py"
+IDENTITY_FIELDS = ("run_id", "wave", "dag_digest", "snapshot_id")
 
 
 def command(root, script, run, *args):
@@ -71,20 +74,72 @@ def write_artifact(root, relative, contents):
     return artifact
 
 
-def write_evidence(root, run, digest, deliverable, test_file="tests/test_fixture.py"):
+def markdown_frontmatter(fields):
+    return "---\n" + "".join(f"{key}: {value}\n" for key, value in fields.items()) + "---\n"
+
+
+def write_wave_inputs(root, run, digest, files, test_file=TEST_FILE):
     state = named_path(root, run)
     identity = {"run_id": run, "wave": 1, "dag_digest": digest}
-    frontmatter = "---\n" + "".join(f"{key}: {value}\n" for key, value in identity.items()) + "---\n"
-    write_artifact(state, "waves/1/changelist.md", f"{frontmatter}\n## Files Modified\n- `{deliverable}`\n")
+    paths = "".join(f"- `{path}`\n" for path in files)
+    write_artifact(state, "waves/1/changelist.md", f"{markdown_frontmatter(identity)}\n## Files Modified\n{paths}")
+    write_artifact(root, test_file, "def test_fixture():\n    assert True\n")
+    return identity
+
+
+def capture_evidence(root, run, test_file=TEST_FILE, *, role=None, iteration=None):
+    args = ["--wave", "1", "capture", "--test-file", test_file]
+    if role is not None:
+        args.extend(("--review-role", role, "--review-iteration", str(iteration)))
+    return success(root, RECORD, run, *args)
+
+
+def stage_tests(root, capture, test_file=TEST_FILE, *, result="pass"):
+    fields = {key: capture[key] for key in IDENTITY_FIELDS}
+    report = f"tests/fixtures/quality-{capture['snapshot_id']}.json"
+    write_artifact(root, report, json.dumps({**fields, "result": result, "test_files": [test_file]}))
+    return report
+
+
+def stage_review(root, capture, *, verdict="APPROVED"):
+    fields = {key: capture[key] for key in (*IDENTITY_FIELDS, "review_role", "review_iteration")}
+    report = f"tests/fixtures/review-{capture['snapshot_id']}.md"
+    write_artifact(root, report, f"{markdown_frontmatter(fields)}\n## Review Verdict\n\n**Verdict:** {verdict}\n")
+    return report
+
+
+def record_tests(root, run, test_file=TEST_FILE, *, result="pass"):
+    capture = capture_evidence(root, run, test_file)
+    report = stage_tests(root, capture, test_file, result=result)
+    return success(root, RECORD, run, "--wave", "1", "record-tests",
+                   "--snapshot", capture["snapshot_id"], "--report", report)
+
+
+def record_review(root, run, test_file=TEST_FILE, *, role="pe", iteration=1, verdict="APPROVED"):
+    capture = capture_evidence(root, run, test_file, role=role, iteration=iteration)
+    report = stage_review(root, capture, verdict=verdict)
+    return success(root, RECORD, run, "--wave", "1", "record-review",
+                   "--snapshot", capture["snapshot_id"], "--role", role, "--iteration", str(iteration),
+                   "--report", report)
+
+
+def write_evidence(root, run, digest, deliverable, test_file=TEST_FILE):
+    write_wave_inputs(root, run, digest, [deliverable], test_file)
+    record_tests(root, run, test_file)
+    record_review(root, run, test_file)
+
+
+def write_path_only_evidence(root, run, digest, deliverable, test_file=TEST_FILE):
+    state = named_path(root, run)
+    identity = write_wave_inputs(root, run, digest, [deliverable], test_file)
     write_artifact(
         state, "waves/1/test-results.json",
         json.dumps({**identity, "result": "pass", "test_files": [test_file]}),
     )
     write_artifact(
         state, "reviews/wave-1-pe-1.md",
-        f"{frontmatter}\n## Review Verdict\n\n**Verdict:** APPROVED\n",
+        f"{markdown_frontmatter(identity)}\n## Review Verdict\n\n**Verdict:** APPROVED\n",
     )
-    write_artifact(root, test_file, "def test_fixture():\n    assert True\n")
 
 
 def complete_documentation(root, run, slug):
@@ -284,7 +339,8 @@ def test_declared_doc_deliverable_must_exist_inside_checkout(project_root, locat
         outside = project_root.parent / f"{project_root.name}-outside.md"
         outside.write_text("Outside checkout")
         (project_root / "docs" / "guide.md").symlink_to(outside)
-    write_evidence(project_root, "docs", digest, path)
+    write_path_only_evidence(project_root, "docs", digest, path)
+    assert path in failure(project_root, RECORD, "docs", "--wave", "1", "capture", "--test-file", TEST_FILE)
     build = command(project_root, BUILD, "docs")
     data = build.stdout + build.stderr
     if build.returncode == 0:
