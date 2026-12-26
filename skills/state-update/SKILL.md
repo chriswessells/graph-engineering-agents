@@ -30,7 +30,8 @@ python3 "$SKILL_DIR/scripts/update-wave-status.py" \
   --project-root <path> \
   [--run <id>] \
   [--designs "design-a,design-b"] \
-  [--blocker "description"]
+  [--blocker "description"] \
+  [--blocker-type external-wait | --resolve-blocker]
 ```
 
 **Valid transitions:**
@@ -49,6 +50,10 @@ Every transition to `active`, including direct activation and resumption, checks
 Direct activation is supported when no initiation file exists. If one exists, its frontmatter must carry the current plan's `dag_digest`. Regenerate the initiation file before activating if its digest is missing or differs.
 
 With `--run`, status lives under `.state/runs/<id>/waves/<n>/`. Every transition to `complete` verifies the wave's current provenance and records `provenance_verified: true` in the same status update. See the [named-run workflow](../dag-planner/named-runs.md) for the evidence commands.
+
+Use `--blocker-type external-wait` with `--run`, `--status blocked`, and a nonblank `--blocker` description when work depends on an outside action. The wave stays blocked until an operator explicitly acknowledges resolution. Omit the blocker type for ordinary retryable blockers, which the status command resolves during ordinary activation.
+
+Before acknowledging resolution, refresh the named resume output, check the current wait for the selected run and wave, and confirm the outside action is complete. Use `--resolve-blocker` with `--run` and `--status active` to acknowledge that wait. The command requires an outstanding external wait and applies the usual readiness checks. Successful activation records the blocker resolution and the active status together. A failed activation leaves the wait outstanding. See the [external wait example](../dag-planner/named-runs.md#wait-for-outside-action).
 
 **Output:** JSON with `success`, `wave`, `previous_status`, `new_status`, `timestamp`.
 

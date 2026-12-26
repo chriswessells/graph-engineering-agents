@@ -17,8 +17,8 @@ from dag_state import (
     progressed_waves, project_lock,
 )
 from run_context import (
-    ARCHITECT_REVIEW_PROTOCOL, RunContext, approval_review_details, named_provenance_module,
-    protect_legacy_override,
+    ARCHITECT_REVIEW_PROTOCOL, RunContext, approval_review_details, external_wait_reason,
+    named_provenance_module, protect_legacy_override,
 )
 
 
@@ -305,8 +305,8 @@ def resume_named_run(context: RunContext) -> dict:
         record = context.wave_status(number, digest, allow_missing=True)
         status = record["status"] if record else "pending"
         eligible = False
-        reason = None
-        if status in {"pending", "blocked", "escalated"}:
+        reason = external_wait_reason(record)
+        if reason is None and status in {"pending", "blocked", "escalated"}:
             if not has_approval(dag, digest):
                 reason = "DAG is not approved for execution"
             else:

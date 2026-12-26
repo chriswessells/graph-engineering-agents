@@ -27,6 +27,25 @@ ARTIFACT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 PHASES = APPROVED_PHASES | {"draft", "in-review", "complete"}
 ARCHITECT_REVIEW_PROTOCOL = 1
+EXTERNAL_WAIT = "external-wait"
+
+
+def external_wait_reason(record: dict | None) -> str | None:
+    """Describe the current unresolved external wait, if any."""
+    if record is None or record["status"] != "blocked":
+        return None
+    blockers = record.get("blockers", [])
+    if not isinstance(blockers, list) or (blockers and not isinstance(blockers[-1], dict)):
+        raise StateError(f"Invalid blocker history for wave-{record['wave']}")
+    if not blockers:
+        return None
+    blocker = blockers[-1]
+    if blocker.get("type") != EXTERNAL_WAIT or blocker.get("resolved_at") is not None:
+        return None
+    description = blocker.get("description")
+    if not isinstance(description, str) or not description.strip():
+        raise StateError(f"Missing external wait description for wave-{record['wave']}")
+    return f"External wait: {description}"
 
 
 def approval_review_details(dag: dict, digest: str) -> dict:
