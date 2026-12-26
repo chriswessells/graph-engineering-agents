@@ -67,17 +67,21 @@ python3 "$SKILL_DIR/scripts/validate-dag.py" \
 
 ### Record DAG Approval
 
-Give the architect the validated DAG and its `digest`. After the architect records an `APPROVED` verdict for that digest, use the reviewed digest to approve `.state/dag.json`:
+Give the architect the validated DAG and its `digest`. After the architect returns an `APPROVED` verdict for that digest, use the reviewed digest to approve the plan:
 
 ```bash
 python3 "$SKILL_DIR/scripts/approve-dag.py" \
-  --project-root <path> \
-  --expected-digest <reviewed-digest>
+  --project-root "$CHECKOUT" --run "$RUN_ID" \
+  --expected-digest "$REVIEWED_DIGEST"
 ```
 
 The script validates the current plan again and exits nonzero if its digest differs from the reviewed digest. It records `approval_digest`, `approved_at`, and the `approved` status together. Repeating approval for the same already-approved plan preserves its existing approval.
 
 **Output:** JSON with `success`, `digest`, `approved_at`, and `output`.
+
+New named plans use `approval_protocol: 1`. The named approver requires the architect's structured Markdown review at `.state/runs/<id>/reviews/dag-arch-<digest>.md`. Its frontmatter identifies `review_role: adversarial-architect`, `run_id`, and the exact `dag_digest`. The first two nonblank body lines must be `## Review Verdict` and `**Verdict:** APPROVED`. See the [named-run approval example](named-runs.md#plan-and-approve).
+
+The named result and resume output include `approval_review_status` and `approval_review`. A current binding reports `bound` and includes the review path and exact file SHA-256. An unsealed plan reports `not_approved`. An existing seal created before review binding reports `historical_unbound` and retains its original approval. Regenerate an older unsealed named draft using its selectors before review. Omit `--run` to use the legacy approval interface.
 
 ## DAG Lifecycle
 

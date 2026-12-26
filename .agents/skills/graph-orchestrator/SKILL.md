@@ -19,10 +19,10 @@ For a focused request, delegate the relevant step without starting a full DAG.
 
 For issue-scoped runs, keep the checkout as the artifact root and follow the
 [named-run workflow](../dag-planner/named-runs.md). Carry the same `--run <id>`
-on every workflow command. Give implementation, quality, and review agents the
-run ID, approved DAG digest, and wave number. Give the coder the canonical
-changelist path and give quality and review agents their own capture and staged
-report path.
+on every workflow command. Give delivery, quality, and review agents the run
+ID, approved DAG digest, and wave number. Give each implementer assigned paths
+and ask for changed paths and acceptance-criteria coverage in its handoff.
+Give quality and review agents their own capture and staged report path.
 
 ## Technical workflow
 
@@ -34,16 +34,23 @@ report path.
    `adversarial-architect`. Approve a design only after both approve.
 3. **DAG.** Use `dag-planner` to generate and validate the DAG. Ask
    `adversarial-architect` to review the dependencies, wave ownership, and exit
-   criteria for the validated plan and record its `digest` with the verdict.
-   After approval, run `approve-dag.py` with that `--expected-digest` before
-   starting execution.
+   criteria for the validated plan and return its `digest` with the structured
+   verdict. For a new named plan, persist the architect's review as described
+   in the [approval procedure](../dag-planner/named-runs.md#plan-and-approve).
+   Run `approve-dag.py` with the reviewed `--expected-digest` before execution.
 4. **Execution.** Start a wave only after its dependencies complete. Use
    `wave-coordinator` to generate the initiation artifact and `state-update` to
-   mark the wave active. Assign implementation to `coder`, then testing to
-   `quality`. Ask `adversarial-pe` to review the resulting diff and include
-   `adversarial-architect` for architecture or infrastructure changes. Run
+   mark the wave active. Assign prose-only technical deliverables to `writer`
+   and source, infrastructure, or configuration to `coder`. For mixed work,
+   split by disjoint path ownership and sequence dependent edits. Assemble the
+   canonical changelist from implementer handoff reports. Ask `quality` for
+   deterministic checks suited to the deliverables and `adversarial-reviewer`
+   for prose acceptance review. Record a registered wave approval from
+   `adversarial-pe` or `adversarial-architect` for named provenance, including
+   prose-only waves. Include `adversarial-architect` for architecture or
+   infrastructure changes. Run
    independent waves in parallel only when their write paths are disjoint.
-   Wait for each writer before a dependent reader or editor starts.
+   Wait for each implementer before a dependent reader or editor starts.
 5. **Provenance.** Record the implementation paths and command results reported
    by the agents. Use `provenance-builder` to build and validate the evidence.
    Mark a wave complete only after required tests pass, required reviews
@@ -60,8 +67,9 @@ report path.
   initiation, status transitions, append-only review logs, and provenance.
   Follow the linked conventions for artifacts without a dedicated script.
   Serialize writes to shared state, including when agents finish in parallel.
-- For each named wave, update the changelist under `.state/runs/<run>/waves/<n>/`
-  with declared deliverables and implementation files. Prepare the applicable
+- For each named wave, the primary session assembles the changelist under
+  `.state/runs/<run>/waves/<n>/` from the writer and coder reports. Include all
+  declared deliverables and implementation files. Prepare the applicable
   tests, then use `record-evidence.py` to capture the wave and test files before
   each quality check and review. For review captures, set the role and the next
   iteration before the review starts. Have agents include the captured `run_id`, `dag_digest`,

@@ -140,16 +140,24 @@ created_at: {now}
 
 ## Agent Assignments
 
-- **coder:** Implement designs listed above
-- **quality:** Write tests for critical/high AC paths, validate coverage, prune low-priority tests
-- **adversarial-pe:** Review code for bugs, security, performance, design violations
-- **adversarial-architect:** Review IaC/infra changes for blast radius, cost, security posture
+- The primary session assigns prose-only deliverables to **writer** and code changes
+  to **coder**. For mixed work, assign each role disjoint checkout-relative paths.
+- Implementers report changed checkout-relative artifact paths to the primary session.
+  The primary session alone writes the canonical wave changelist.
+- **quality** runs deterministic checks for documentation and tests critical/high
+  acceptance criteria for code. Validate coverage where it applies.
+- **adversarial-reviewer** reviews documentation against the acceptance criteria.
+- **adversarial-pe** reviews code for bugs, security, performance, and design violations.
+- **adversarial-architect** reviews infrastructure changes for blast radius, cost,
+  and security posture.
+- For named-run provenance, record a current registered approval from **adversarial-pe**
+  or **adversarial-architect** for every wave, including prose-only waves.
 
 ## Exit Criteria
 
 - All acceptance criteria from the listed designs are passing
 - No critical/high review items open
-- Test coverage meets threshold for critical/high paths
+- Applicable documentation checks pass and code coverage meets the threshold for critical/high paths
 - State files updated (status.json, review-log.jsonl, changelist.md)
 - Lessons documented in `{lessons_reference.as_posix()}`
 """

@@ -16,7 +16,10 @@ from dag_state import (
     StateError, atomic_write, dag_digest, dag_output_path, dag_path, dag_shape_errors, has_approval,
     progressed_waves, project_lock,
 )
-from run_context import RunContext, named_provenance_module, protect_legacy_override
+from run_context import (
+    ARCHITECT_REVIEW_PROTOCOL, RunContext, approval_review_details, named_provenance_module,
+    protect_legacy_override,
+)
 
 
 def parse_frontmatter(file_path: Path) -> dict:
@@ -263,6 +266,7 @@ def generate_named_dag(context: RunContext, args: argparse.Namespace) -> dict:
     state_directory = context.state_dir.relative_to(context.project_root).as_posix()
     dag = assemble_dag(metadata, graph, state_directory)
     dag["run_id"] = context.run_id
+    dag["approval_protocol"] = ARCHITECT_REVIEW_PROTOCOL
     dag["scope"] = {"specs": specs, "designs": designs, "deliverables": deliverables}
     dag["external_dependencies"] = external
     if args.require_current_prerequisites:
@@ -322,6 +326,7 @@ def resume_named_run(context: RunContext) -> dict:
     return {
         "success": True, "run_id": context.run_id, "digest": digest,
         "dag_status": dag["status"],
+        **approval_review_details(dag, digest),
         "run_status": named_run_status(context, dag, digest, sealed, states, next_wave),
         "wave_states": states, "next_wave": next_wave,
         "external_prerequisites": external_statuses,
@@ -344,7 +349,13 @@ def run_named(args: argparse.Namespace) -> dict:
         if existing is not None:
             if errors := dag_shape_errors(existing, state_directory):
                 raise StateError("Invalid existing named DAG: " + "; ".join(errors))
-            equivalent = dag_digest({**existing, "created_at": dag["created_at"]}) == dag_digest(dag)
+            candidate = dag
+            if "approval_protocol" not in existing and has_approval(
+                existing, dag_digest(existing), allow_complete=True,
+            ):
+                # Retry an unchanged historical seal without upgrading its reviewed definition.
+                candidate = {key: value for key, value in dag.items() if key != "approval_protocol"}
+            equivalent = dag_digest({**existing, "created_at": dag["created_at"]}) == dag_digest(candidate)
             if equivalent:
                 dag, digest = context.load_plan(allow_complete=True)
                 context.progressed(digest)

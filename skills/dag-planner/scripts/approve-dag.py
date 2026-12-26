@@ -18,7 +18,7 @@ from dag_state import (
     read_object,
 )
 from dag_validation import validate_dag
-from run_context import RunContext, protect_legacy_override
+from run_context import RunContext, approval_review_details, protect_legacy_override
 
 
 def approve_dag(project_root: Path, expected_digest: str) -> dict:
@@ -67,6 +67,9 @@ def approve_named_dag(context: RunContext, expected_digest: str) -> dict:
         if not has_approval(dag, digest, allow_complete=True):
             if progressed:
                 raise StateError("Cannot approve an unsealed progressed named run")
+            if "approval_protocol" not in dag:
+                raise StateError("Regenerate this older unsealed named DAG with its selectors before review and approval")
+            dag["approval_review"] = context.architect_review_binding(digest)
             dag["status"] = "approved"
             dag["approved_at"] = datetime.now(timezone.utc).isoformat()
             dag["approval_digest"] = digest
@@ -74,6 +77,7 @@ def approve_named_dag(context: RunContext, expected_digest: str) -> dict:
     return {
         "success": True, "run_id": context.run_id, "digest": digest,
         "approved_at": dag["approved_at"], "output": str(context.dag_file),
+        **approval_review_details(dag, digest),
     }
 
 
