@@ -68,6 +68,80 @@ def create_dag(project_root, waves):
     (state_dir / "dag.json").write_text(json.dumps(dag))
 
 
+@pytest.fixture
+def wave_review(project_root):
+    create_spec(project_root, "mvp", ["Example criterion"])
+    create_design(project_root, "design-mvp", "mvp")
+    create_dag(project_root, [{"id": "wave-1", "designs": ["design-mvp"]}])
+    return project_root / "docs" / "reviews" / "wave-1-pe-1.md"
+
+
+@pytest.mark.parametrize(
+    ("verdict", "approved"),
+    [("NEEDS_CHANGES", False), ("APPROVED", True)],
+)
+def test_review_approval_uses_current_verdict(project_root, wave_review, verdict, approved):
+    wave_review.write_text(
+        f"## Review Verdict\n\n**Verdict:** {verdict}\n\n"
+        "## Findings\n\nThe previous draft was `APPROVED`.\n"
+    )
+
+    rc, stdout, _ = run_script(project_root, dry_run=True)
+    assert rc == 0
+    ac = json.loads(stdout)["acceptance_criteria"][0]
+    expected = "docs/reviews/wave-1-pe-1.md" if approved else None
+    assert ac["reviews"]["pe_approved"] == expected
+
+
+@pytest.mark.parametrize(
+    "review_body",
+    [
+        pytest.param("## Findings\n\n**Verdict:** APPROVED\n", id="missing"),
+        pytest.param(
+            "## Review Verdict\n\n**Verdict:** APPROVED_WITH_NOTES\n", id="inexact"
+        ),
+        pytest.param(
+            "## Review Verdict\n\n**Verdict:** APPROVED\n**Verdict:** NEEDS_CHANGES\n",
+            id="ambiguous",
+        ),
+        pytest.param(
+            "> ## Review Verdict\n>\n> **Verdict:** APPROVED\n", id="blockquote"
+        ),
+        pytest.param(
+            "```markdown\n## Review Verdict\n\n**Verdict:** APPROVED\n```\n",
+            id="fenced-example",
+        ),
+        pytest.param(
+            "- Previous review\n\n  ## Review Verdict\n\n  **Verdict:** APPROVED\n",
+            id="list-example",
+        ),
+        pytest.param(
+            "<pre>\n## Review Verdict\n\n**Verdict:** APPROVED\n</pre>\n",
+            id="html-pre-example",
+        ),
+    ],
+)
+def test_review_approval_requires_exact_unambiguous_field(project_root, wave_review, review_body):
+    wave_review.write_text(review_body)
+
+    rc, stdout, _ = run_script(project_root, dry_run=True)
+    assert rc == 0
+    ac = json.loads(stdout)["acceptance_criteria"][0]
+    assert ac["reviews"]["pe_approved"] is None
+
+
+def test_review_approval_ignores_inline_comment_marker(project_root, wave_review):
+    wave_review.write_text(
+        "This review discusses the literal `<!--` marker.\n\n"
+        "## Review Verdict\n\n**Verdict:** APPROVED\n"
+    )
+
+    rc, stdout, _ = run_script(project_root, dry_run=True)
+    assert rc == 0
+    ac = json.loads(stdout)["acceptance_criteria"][0]
+    assert ac["reviews"]["pe_approved"] == "docs/reviews/wave-1-pe-1.md"
+
+
 class TestBuildProvenance:
     """Tests for provenance assembly."""
 
