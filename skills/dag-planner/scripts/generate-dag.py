@@ -265,6 +265,8 @@ def generate_named_dag(context: RunContext, args: argparse.Namespace) -> dict:
     dag["run_id"] = context.run_id
     dag["scope"] = {"specs": specs, "designs": designs, "deliverables": deliverables}
     dag["external_dependencies"] = external
+    if args.require_current_prerequisites:
+        dag["require_current_prerequisites"] = True
     context.check_plan(dag)
     return dag
 
@@ -292,6 +294,7 @@ def resume_named_run(context: RunContext) -> dict:
     dag, digest = context.load_plan(allow_complete=True)
     sealed = has_approval(dag, digest, allow_complete=True)
     summary = named_provenance_module().summarize_named_evidence(context, dag, digest) if sealed else {}
+    external_statuses = context.inspect_external_prerequisites(dag)
     next_wave = None
     states = []
     for number in range(1, len(dag["waves"]) + 1):
@@ -304,7 +307,7 @@ def resume_named_run(context: RunContext) -> dict:
                 reason = "DAG is not approved for execution"
             else:
                 try:
-                    context.check_prerequisites(dag, digest, number)
+                    context.check_prerequisites(dag, digest, number, external_statuses=external_statuses)
                     context.require_current_initiation(number, digest)
                 except StateError as error:
                     reason = str(error)
@@ -321,6 +324,8 @@ def resume_named_run(context: RunContext) -> dict:
         "dag_status": dag["status"],
         "run_status": named_run_status(context, dag, digest, sealed, states, next_wave),
         "wave_states": states, "next_wave": next_wave,
+        "external_prerequisites": external_statuses,
+        "require_current_prerequisites": dag.get("require_current_prerequisites", False),
     }
 
 
@@ -329,7 +334,7 @@ def run_named(args: argparse.Namespace) -> dict:
         raise StateError("--output cannot override the canonical DAG of a named run")
     context = RunContext(args.project_root, args.run)
     with project_lock(context.project_root):
-        if not any((args.spec, args.design, args.deliverable, args.requires)):
+        if not any((args.spec, args.design, args.deliverable, args.requires, args.require_current_prerequisites)):
             return resume_named_run(context)
         existing = context.read_state(context.dag_file, "Named DAG", allow_missing=True)
         if existing is not None and existing.get("run_id") != context.run_id:
@@ -379,6 +384,11 @@ def main():
     parser.add_argument("--deliverable", action="append", default=[], metavar="DESIGN=PATH")
     parser.add_argument("--requires", action="append", default=[], metavar="RUN:WAVE")
 
+    parser.add_argument(
+        "--require-current-prerequisites", action="store_true",
+        help="Require current evidence for external prerequisites in the reviewed named DAG",
+    )
+
     args = parser.parse_args()
     if args.run is not None:
         try:
@@ -387,7 +397,7 @@ def main():
             print(json.dumps({"verdict": "ERROR", "error": str(error)}))
             sys.exit(1)
         return
-    if any((args.spec, args.design, args.deliverable, args.requires)):
+    if any((args.spec, args.design, args.deliverable, args.requires, args.require_current_prerequisites)):
         parser.error("explicit run selection requires --run")
 
     dag = generate_dag(args.project_root)

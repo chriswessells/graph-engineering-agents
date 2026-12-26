@@ -33,6 +33,8 @@ run_step dag-planner/scripts/validate-dag.py
 
 Select approved specs and their corresponding approved designs by ID. Repeat `--spec`, `--design`, and `--deliverable` as needed. Each deliverable path is relative to the checkout. The file may be created during execution. To declare a prerequisite in a different named run, pass `--requires issue-11:1` when generating the DAG. That pins wave 1 of the other run to its sealed plan. The dependent run plans only its own work and waits to start until the prerequisite wave records provenance-verified completion.
 
+By default, a matching approved DAG and a verified terminal wave record remain sufficient even when current evidence fails validation. To require current evidence as well, include `--require-current-prerequisites` with the named plan's selectors and `--requires` arguments. This policy is part of the reviewed DAG digest. To change it for an unstarted run, replan and obtain approval for the new digest. When the stricter policy blocks a wave, [refresh the pinned source wave's evidence](#refresh-and-recover-completed-evidence) and try again. Validation checks current saved provenance against live evidence for the pinned wave. Refreshing its evidence preserves its original completion and plan digest.
+
 For a criterion that needs evidence beyond the wave's quality and review, add a single-line JSON `evidence_requirements` field to the spec's frontmatter before approval. The keys are local acceptance criterion IDs, then item IDs. For example, the `session-guide` spec can require a test for AC-1 and a reviewed observation for AC-5:
 
 ```yaml
@@ -57,7 +59,7 @@ run_step wave-coordinator/scripts/generate-wave-initiation.py --wave 1
 run_step state-update/scripts/update-wave-status.py --wave 1 --status active
 ```
 
-The DAG is at `.state/runs/issue-12/dag.json`. The commands record the handoff and status under `.state/runs/issue-12/waves/1/`. The handoff lists same-run wave dependencies and external prerequisites separately. Each external entry includes its run ID, wave number, and pinned DAG digest. A pending status records the run and wave, with a null `dag_digest` until activation. Once the wave has started, use the same run and wave for review findings:
+The DAG is at `.state/runs/issue-12/dag.json`. The commands record the handoff and status under `.state/runs/issue-12/waves/1/`. The handoff lists same-run wave dependencies and external prerequisites separately. Each external entry includes its run ID, wave number, and pinned DAG digest. The handoff identifies currently verified evidence and calls out any prerequisite accepted on historical completion alone, with a link to the refresh procedure. A pending status records the run and wave, with a null `dag_digest` until activation. Once the wave has started, use the same run and wave for review findings:
 
 ```bash
 run_step state-update/scripts/append-review-log.py --wave 1 --iteration 1 \
@@ -143,6 +145,8 @@ This command reads the saved digest, `dag_status`, wave states, and current evid
 | `executing` | At least one wave is active. |
 | `ready` | A pending, blocked, or escalated wave is eligible to start or resume. |
 | `blocked` | No wave is active or eligible to start or resume. See the wave reasons. |
+
+`external_prerequisites` reports the pinned `run_id`, `wave`, and `dag_digest` for each external prerequisite. An `accepted` historical status means the pinned plan and recorded terminal completion matched. Its evidence status is either `current` or `not_current`. An `invalid` historical status leaves the evidence `not_checked` and blocks execution under both policies. Noncurrent or invalid entries include a diagnostic in `reason`. The `require_current_prerequisites` field shows whether a noncurrent prerequisite also blocks eligibility. Resume, handoff generation and activation do not change the source run.
 
 `next_wave` is the lowest eligible pending, blocked, or escalated wave, or `null`. Adding explicit selection flags requests a replan. After a replan, regenerate any handoff that resume identifies as stale. Use a new run ID for a changed plan after execution has started.
 
