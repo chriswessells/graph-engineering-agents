@@ -17,8 +17,8 @@ from dag_state import (
     progressed_waves, project_lock,
 )
 from run_context import (
-    ARCHITECT_REVIEW_PROTOCOL, RunContext, approval_review_details, external_wait_reason,
-    named_provenance_module, protect_legacy_override,
+    ARCHITECT_REVIEW_PROTOCOL, ARTIFACT_APPROVAL_PROTOCOL, RunContext, approval_review_details,
+    external_wait_reason, named_provenance_module, protect_legacy_override,
 )
 
 
@@ -349,14 +349,32 @@ def run_named(args: argparse.Namespace) -> dict:
         if existing is not None:
             if errors := dag_shape_errors(existing, state_directory):
                 raise StateError("Invalid existing named DAG: " + "; ".join(errors))
-            candidate = dag
-            if "approval_protocol" not in existing and has_approval(
+            if "artifact_approval_protocol" not in existing and has_approval(
                 existing, dag_digest(existing), allow_complete=True,
             ):
-                # Retry an unchanged historical seal without upgrading its reviewed definition.
-                candidate = {key: value for key, value in dag.items() if key != "approval_protocol"}
-            equivalent = dag_digest({**existing, "created_at": dag["created_at"]}) == dag_digest(candidate)
-            if equivalent:
+                # Compare the historical definition before requiring current artifact reviews.
+                candidate = dag.copy()
+                if "approval_protocol" not in existing:
+                    candidate.pop("approval_protocol")
+                if dag_digest({**existing, "created_at": dag["created_at"]}) == dag_digest(candidate):
+                    saved, digest = context.load_plan(allow_complete=True)
+                    context.progressed(digest)
+                    return saved if args.dry_run else named_plan_result(context, saved, digest)
+                if context.progressed():
+                    raise StateError("Cannot replace a progressed named run; select a new run ID")
+        dag["artifact_approval_protocol"] = ARTIFACT_APPROVAL_PROTOCOL
+        dag["artifact_approval_reviews"] = {
+            kind: {
+                artifact_id: context.artifact_review_bindings(
+                    kind, artifact_id, context.artifact_record(kind, artifact_id)[2],
+                )
+                for artifact_id in dag["scope"][f"{kind}s"]
+            }
+            for kind in ("spec", "design")
+        }
+        context.check_plan(dag)
+        if existing is not None:
+            if dag_digest({**existing, "created_at": dag["created_at"]}) == dag_digest(dag):
                 dag, digest = context.load_plan(allow_complete=True)
                 context.progressed(digest)
                 return dag if args.dry_run else named_plan_result(context, dag, digest)

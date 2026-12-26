@@ -6,7 +6,7 @@ import json
 import sys
 from pathlib import Path
 
-from named_evidence import capture_snapshot, register_report
+from named_evidence import WAVE_REVIEW_ROLES, capture_snapshot, register_report
 from dag_state import project_lock
 from criterion_evidence import capture_item, register_item
 from run_context import RunContext, StateError
@@ -21,12 +21,12 @@ def main() -> None:
 
     capture = commands.add_parser("capture", help="Capture the files before quality checks or review")
     capture.add_argument("--test-file", action="append", required=True, help="Checkout-relative test path")
-    capture.add_argument("--review-role", choices=("pe", "arch"))
+    capture.add_argument("--review-role", choices=WAVE_REVIEW_ROLES)
     capture.add_argument("--review-iteration", type=int)
 
     tests = commands.add_parser("record-tests", help="Register an actual quality report")
     review = commands.add_parser("record-review", help="Register an actual review report")
-    review.add_argument("--role", choices=("pe", "arch"), required=True)
+    review.add_argument("--role", choices=WAVE_REVIEW_ROLES, required=True)
     review.add_argument("--iteration", type=int, required=True)
     item_capture = commands.add_parser("capture-item", help="Capture the files for a required criterion item")
     item_record = commands.add_parser("record-item", help="Register the result for a required criterion item")
@@ -37,7 +37,10 @@ def main() -> None:
     item_capture.add_argument("--review-role", choices=("pe", "arch"))
     for command in (tests, review, item_record):
         command.add_argument("--snapshot", required=True, help="Snapshot ID captured before checking")
-        command.add_argument("--report", required=True, help="Checkout-relative staged report path")
+        command.add_argument(
+            "--report", required=True,
+            help="Checkout-relative staged report path outside .state/ and .git/",
+        )
 
     args = parser.parse_args()
     try:

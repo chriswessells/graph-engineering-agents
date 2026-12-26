@@ -13,6 +13,7 @@ from named_evidence import (
     _read_state_bytes,
     _sha,
     parse_evidence_json,
+    resolve_staged_report,
     wave_implementation_paths,
     wave_test_paths,
 )
@@ -208,7 +209,7 @@ def register_item(
 ) -> dict:
     requirement = _selected_item(context, dag, wave, criterion, item)
     root = _item_dir(context, wave, criterion, item)
-    report = context.confined_artifact(report_path)
+    report = resolve_staged_report(context, report_path)
     raw = report.read_bytes()
     fields, _ = _report_fields(raw, report_path, requirement)
     identity = _item_identity(
