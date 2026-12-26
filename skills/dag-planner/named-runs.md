@@ -49,7 +49,7 @@ run_step wave-coordinator/scripts/generate-wave-initiation.py --wave 1
 run_step state-update/scripts/update-wave-status.py --wave 1 --status active
 ```
 
-The DAG is at `.state/runs/issue-12/dag.json`. The commands record the handoff and status under `.state/runs/issue-12/waves/1/`. A pending status records the run and wave, with a null `dag_digest` until activation. Once the wave has started, use the same run and wave for review findings:
+The DAG is at `.state/runs/issue-12/dag.json`. The commands record the handoff and status under `.state/runs/issue-12/waves/1/`. The handoff lists same-run wave dependencies and external prerequisites separately. Each external entry includes its run ID, wave number, and pinned DAG digest. A pending status records the run and wave, with a null `dag_digest` until activation. Once the wave has started, use the same run and wave for review findings:
 
 ```bash
 run_step state-update/scripts/append-review-log.py --wave 1 --iteration 1 \
@@ -94,7 +94,18 @@ Set `RUN_ID` to the saved run ID and call generation without selectors:
 run_step dag-planner/scripts/generate-dag.py
 ```
 
-This read-only command reports the saved digest and DAG status, each wave's status and current evidence, and `next_wave`. `next_wave` is the lowest eligible pending, blocked, or escalated wave, or `null`. An active wave appears in `wave_states`. Continue its unfinished execution or evidence work before starting any dependent wave. Adding explicit selection flags requests a replan. After a replan, regenerate any handoff that resume identifies as stale. Use a new run ID for a changed plan after execution has started.
+This command reads the saved digest, `dag_status`, wave states, and current evidence without changing any plan or artifacts. `dag_status` is the stored plan status and can stay `approved` throughout execution. Use `run_status` to check whether a named run is complete. The command evaluates these states in order.
+
+| Run status | Meaning |
+| --- | --- |
+| `awaiting_approval` | The saved plan has no approval. |
+| `complete` | Every declared wave has a provenance-verified terminal status and the saved provenance report validates against current evidence. |
+| `incomplete` | Every wave has a provenance-verified terminal status, but the saved provenance report is missing or fails validation against current evidence. |
+| `executing` | At least one wave is active. |
+| `ready` | A pending, blocked, or escalated wave is eligible to start or resume. |
+| `blocked` | No wave is active or eligible to start or resume. See the wave reasons. |
+
+`next_wave` is the lowest eligible pending, blocked, or escalated wave, or `null`. Adding explicit selection flags requests a replan. After a replan, regenerate any handoff that resume identifies as stale. Use a new run ID for a changed plan after execution has started.
 
 ## Legacy runs and migration
 
