@@ -4,6 +4,7 @@ import json
 import re
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Iterable
+from urllib.parse import urlsplit
 
 from dag_state import StateError, _reject_nonfinite, _unique_object
 
@@ -38,12 +39,44 @@ def parse_criterion_requirements(fields: dict, ac_ids: list[str], label: str) ->
             item_label = f"{label} {criterion} evidence item {item!r}"
             if not ITEM_ID.fullmatch(item):
                 raise StateError(f"{item_label} has an invalid item ID")
-            if not isinstance(requirement, dict) or set(requirement) != {"type", "path"}:
-                raise StateError(f"{item_label} must declare exactly type and path")
+            if not isinstance(requirement, dict) or set(requirement) not in (
+                {"type", "path"}, {"type", "path", "publication"},
+            ):
+                raise StateError(f"{item_label} must declare type and path, plus publication only for observations")
             if requirement["type"] not in ("test", "observation"):
                 raise StateError(f"{item_label} has unsupported evidence type {requirement['type']!r}")
             _validate_path(requirement["path"], item_label)
+            if "publication" in requirement:
+                publication = requirement["publication"]
+                if (
+                    requirement["type"] != "observation"
+                    or not isinstance(publication, dict)
+                    or set(publication) != {"remote", "url"}
+                ):
+                    raise StateError(f"{item_label} publication requires an observation with remote and url")
+                validate_publication_url(publication["remote"], f"{item_label} publication remote")
+                validate_publication_url(publication["url"], f"{item_label} publication url", https_only=True)
     return requirements
+
+
+def validate_publication_url(value: object, label: str, *, https_only: bool = False) -> None:
+    """Validate absolute publication URLs as data without resolving them."""
+    schemes = ("https",) if https_only else ("http", "https")
+    if isinstance(value, str) and not any(
+        char.isspace() or char == "\\" or ord(char) < 32 or 127 <= ord(char) <= 159
+        for char in value
+    ):
+        try:
+            parts = urlsplit(value)
+            port = parts.port
+            if (
+                parts.scheme in schemes and parts.hostname and parts.username is None
+                and (port is None or port > 0)
+            ):
+                return
+        except ValueError as error:
+            raise StateError(f"{label} is not a valid publication URL: {error}") from error
+    raise StateError(f"{label} requires an absolute {'HTTPS' if https_only else 'HTTP(S)'} URL without credentials")
 
 
 def _validate_path(value: object, label: str) -> None:

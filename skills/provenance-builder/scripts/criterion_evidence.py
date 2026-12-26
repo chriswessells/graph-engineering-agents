@@ -18,6 +18,7 @@ from named_evidence import (
     wave_test_paths,
 )
 from criterion_requirements import observation_overlap, requirements_for_wave
+from publication_evidence import read_publication_observation
 from run_context import RunContext, StateError, read_markdown_fields
 
 ATTEMPT_FILE = re.compile(r"([1-9][0-9]*)\.json")
@@ -218,6 +219,8 @@ def register_item(
     _check_report_identity(fields, identity, snapshot, report_path)
     saved = _snapshot_files(context, root, snapshot, identity)
     _check_current(context, dag, digest, wave, requirement, saved)
+    if "publication" in requirement:
+        read_publication_observation(context, requirement, saved)
 
     report_digest = _sha(raw)
     binding = {"version": 1, **identity, "snapshot_id": snapshot, "report_digest": report_digest}
@@ -275,6 +278,8 @@ def read_item(
             raise StateError("latest registered required test did not pass")
         if requirement["type"] == "observation" and not review_approved(text):
             raise StateError("latest registered observation review is not approved")
+        if "publication" in requirement:
+            result["historical_publication"] = read_publication_observation(context, requirement, saved)
     except (StateError, OSError, RuntimeError, ValueError) as error:
         return result, [
             f"criterion {criterion_id} item {item_id} ({requirement['type']} {requirement['path']}): {error}"
