@@ -41,6 +41,8 @@ Draft plans omit `approval_digest` until approval is recorded.
 
 Named plans also record `run_id`, selected specs and designs with checkout-relative paths and file digests, design-scoped deliverables, and pinned `external_dependencies`. This scope is part of the reviewed plan digest. Each external reference names a run and a wave and records that run's approved DAG digest. External readiness requires the referenced wave's matching, provenance-verified terminal status.
 
+New named plans include `approval_protocol: 1` in the reviewed definition. Approval records `approval_review` with the checkout-relative `path` and exact file `sha256` of the canonical architect review. The review at `.state/runs/<id>/reviews/dag-arch-<digest>.md` must have `review_role: adversarial-architect`, matching `run_id` and `dag_digest` frontmatter, and an `APPROVED` structured verdict. Preserve the bound artifact. Historical named plans keep their original seals and report `historical_unbound` through named resume.
+
 ---
 
 ## Wave Rules

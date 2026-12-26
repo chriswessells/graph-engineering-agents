@@ -114,13 +114,15 @@ Body contains free-form project description, scope, and context.
 
 ## Changelist Convention
 
-After each implementation action, the coder writes `.state/waves/<n>/changelist.md`:
+Assign prose-only deliverables to `writer` and source, infrastructure, or configuration to `coder`. Split mixed work into disjoint paths and sequence dependent edits. Implementers report added and modified checkout-relative paths, their purposes, supported criteria, and verification performed.
+
+The primary session assembles the canonical changelist from those reports after each implementation iteration and before evidence capture. Use `.state/runs/<run>/waves/<n>/changelist.md` for named runs and `.state/waves/<n>/changelist.md` for legacy runs. Named frontmatter also includes `run_id` and the approved `dag_digest`. For example:
 
 ```markdown
 ---
 wave: <n>
 iteration: <i>
-agent: coder
+agent: orchestrator
 timestamp: <ISO-8601 UTC>
 ---
 

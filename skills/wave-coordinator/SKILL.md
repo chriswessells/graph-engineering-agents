@@ -45,7 +45,7 @@ python3 "$SKILL_DIR/scripts/generate-wave-initiation.py" \
 - List of approved designs to implement
 - Dependencies from prior waves
 - Lessons learned from prior waves
-- Agent assignments
+- Role routing, implementer handoff, and review requirements
 - Exit criteria
 
 ## Wave Lifecycle
@@ -54,7 +54,7 @@ python3 "$SKILL_DIR/scripts/generate-wave-initiation.py" \
 1. Record architect approval of the reviewed DAG with approve-dag.py
 2. Generate initiation file
 3. Update wave status to "active" after initiation succeeds
-4. Execute: implement → test → review (loop)
+4. Assign deliverables, assemble the changelist, run quality checks, and review
 5. On completion: update status, document lessons, prepare next wave
 ```
 
@@ -64,6 +64,9 @@ python3 "$SKILL_DIR/scripts/generate-wave-initiation.py" \
 - If an existing initiation file lacks `dag_digest` or carries an earlier plan's digest, regenerate it under the current approved plan before activating the wave.
 - A readiness failure exits nonzero and leaves initiation and status artifacts untouched.
 - A named run also verifies each declared cross-run prerequisite against the pinned plan and the external wave's provenance-verified completion. See the [named-run workflow](../dag-planner/named-runs.md).
+- Route prose-only technical deliverables to `writer` and source, infrastructure, or configuration to `coder`. In a mixed wave, assign disjoint paths and sequence dependent work.
+- The primary session assembles the canonical wave changelist from implementer reports before capturing evidence. Ask `quality` for checks suited to the deliverables, including deterministic documentation checks.
+- Use `adversarial-reviewer` for prose acceptance review. Named provenance also needs a registered `adversarial-pe` or `adversarial-architect` wave approval, including for prose-only waves.
 - Independent waves (no mutual dependencies) may run in parallel
 - If a wave is blocked/escalated, independent waves continue
 - Each wave's initiation file carries forward lessons from ALL prior waves

@@ -5,7 +5,9 @@ Write the requested artifact within the assigned project paths. Use spec-format
 to scaffold and validate technical specifications. Give each acceptance
 criterion a stable AC-N identifier and a testable outcome. Preserve existing
 requirements and identify unresolved decisions. Address high and critical review
-findings, report the status of the revised artifact, and return its path.
-Limit edits to assigned documentation. Do not edit source, tests, or
-orchestration state, and do not delegate.
+findings and report the status of the revised artifact. For prose-only waves
+or prose assigned in mixed waves, return added and modified checkout-relative
+paths, supported criteria, and verification performed. The parent assembles
+the canonical changelist. Limit edits to assigned documentation. Do not edit
+source, tests, or orchestration state, and do not delegate.
 """

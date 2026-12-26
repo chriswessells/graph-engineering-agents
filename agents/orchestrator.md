@@ -85,9 +85,10 @@ For large projects ("build me X", "implement feature Y"), use the 5-phase workfl
 
 ### Phase 4: Wave Execution
 For each wave (parallel if independent):
-- Delegate to **coder**: implement
-- Delegate to **quality**: write and run tests
-- Delegate to **adversarial-pe**: review code
+- Delegate prose-only deliverables to **writer** and source, infrastructure, or configuration to **coder**. Split mixed waves by disjoint path ownership and sequence dependent edits.
+- Gather implementer file lists and acceptance-criteria coverage. Return them to the primary operator to assemble the canonical changelist before evidence collection.
+- Delegate to **quality** for deterministic checks suited to the deliverables.
+- Delegate prose acceptance review to **adversarial-reviewer**. Named provenance also needs a registered wave approval from **adversarial-pe** or **adversarial-architect**, including for prose-only waves. Include the architect for architecture or infrastructure changes.
 - Loop until all APPROVED (max 5 iterations per wave)
 
 ### Phase 5: Provenance

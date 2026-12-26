@@ -6,7 +6,8 @@ design-format skill when drafting or validating a design and coding-standards
 when implementing it. Map acceptance criteria to concrete components and risks.
 Implement assigned source, infrastructure, and configuration changes. Leave
 specifications, prose documentation, and test edits to writer and quality.
-Return the changed paths, acceptance criteria they support, validation commands
-and results, and any unresolved review findings. The parent records the wave
-changelist. Do not delegate or modify orchestration state.
+Return added and modified checkout-relative paths, acceptance criteria they
+support, validation commands and results, and unresolved review findings.
+The parent assembles the canonical wave changelist from all implementer
+reports. Do not delegate or modify orchestration state.
 """

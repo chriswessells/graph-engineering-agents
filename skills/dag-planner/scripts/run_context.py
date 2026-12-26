@@ -26,6 +26,19 @@ RUN_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 ARTIFACT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 PHASES = APPROVED_PHASES | {"draft", "in-review", "complete"}
+ARCHITECT_REVIEW_PROTOCOL = 1
+
+
+def approval_review_details(dag: dict, digest: str) -> dict:
+    """Describe approval after the named plan and its binding have been verified."""
+    review = dag.get("approval_review")
+    if not has_approval(dag, digest, allow_complete=True):
+        status = "not_approved"
+    elif review is None:
+        status = "historical_unbound"
+    else:
+        status = "bound"
+    return {"approval_review_status": status, "approval_review": review}
 
 
 def named_provenance_module():
@@ -238,6 +251,10 @@ class RunContext:
     def check_plan(self, dag: dict) -> None:
         if self.run_id is None or dag.get("run_id") != self.run_id:
             raise StateError(f"DAG run identity mismatch (expected {self.run_id!r})")
+        if "approval_protocol" in dag and (
+            type(dag["approval_protocol"]) is not int or dag["approval_protocol"] != ARCHITECT_REVIEW_PROTOCOL
+        ):
+            raise StateError("Invalid named DAG approval protocol")
         errors = dag_shape_errors(dag, self.state_dir.relative_to(self.project_root).as_posix())
         if not errors:
             errors = detect_cycles(dag["waves"]) + check_wave_ordering(dag["waves"])
@@ -320,9 +337,63 @@ class RunContext:
             or dag.get("approved_at") is not None or dag.get("approval_digest") is not None
         ):
             raise StateError(f"DAG approval digest mismatch for run {self.run_id!r}")
+        if sealed:
+            self.check_approval_review(dag, digest)
+        elif "approval_review" in dag:
+            raise StateError(f"Unapproved DAG for run {self.run_id!r} cannot carry a review binding")
         if require_approval and not has_approval(dag, digest, allow_complete=allow_complete):
             raise StateError(f"Run {self.run_id!r} has no approved DAG in a usable phase")
         return dag, digest
+
+    def architect_review_binding(self, digest: str) -> dict:
+        """Read the canonical architect verdict and return a binding to its exact bytes."""
+        path = self.check_state_path(self.reviews_dir / f"dag-arch-{digest}.md")
+        if not path.is_file():
+            raise StateError(f"Canonical architect DAG review is missing or not a regular file: {path}")
+        try:
+            raw = path.read_bytes()
+            text = raw.decode("utf-8")
+        except (OSError, UnicodeError) as error:
+            raise StateError(f"Cannot read architect DAG review {path}: {error}") from error
+        fields = read_markdown_fields(text, str(path))
+        if fields.get("review_role") != "adversarial-architect":
+            raise StateError(f"DAG review must have review_role adversarial-architect: {path}")
+        if fields.get("run_id") != self.run_id:
+            raise StateError(f"Architect DAG review run mismatch (expected {self.run_id!r}): {path}")
+        if fields.get("dag_digest") != digest:
+            raise StateError(f"Architect DAG review digest does not match the reviewed DAG: {path}")
+        # Require the verdict at the ordinary Markdown body start. No hidden
+        # container or example can precede and wrap the canonical heading.
+        lines = text.splitlines()
+        body = (line.rstrip(" \t") for line in lines[lines.index("---", 1) + 1:] if line.strip())
+        if (
+            next(body, None) != "## Review Verdict"
+            or next(body, None) != "**Verdict:** APPROVED"
+            or not named_provenance_module().has_approved_verdict(text)
+        ):
+            raise StateError(
+                f"Architect DAG review must begin with the exact structured APPROVED verdict: {path}"
+            )
+        return {
+            "path": path.relative_to(self.project_root).as_posix(),
+            "sha256": hashlib.sha256(raw).hexdigest(),
+        }
+
+    def check_approval_review(self, dag: dict, digest: str) -> None:
+        """Verify the sealed review binding or recognize an older historical seal."""
+        if "approval_protocol" not in dag:
+            if "approval_review" in dag:
+                raise StateError(f"Run {self.run_id!r} has a review binding without its approval protocol")
+            return
+        binding = dag.get("approval_review")
+        if (
+            not isinstance(binding, dict) or set(binding) != {"path", "sha256"}
+            or not isinstance(binding["path"], str) or not isinstance(binding["sha256"], str)
+            or not DIGEST.fullmatch(binding["sha256"])
+        ):
+            raise StateError(f"Run {self.run_id!r} has no valid architect DAG review binding")
+        if self.architect_review_binding(digest) != binding:
+            raise StateError(f"Architect DAG review binding mismatch for run {self.run_id!r}")
 
     def wave_status(self, wave_number: int, digest: str | None, *, allow_missing: bool = False):
         path = self.check_state_path(self.wave_file(wave_number, "status.json"))

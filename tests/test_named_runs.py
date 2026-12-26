@@ -60,7 +60,9 @@ def plan(root, run, slug, *args):
 
 
 def approve(root, run, digest):
-    success(root, APPROVE, run, "--expected-digest", digest)
+    if run is not None:
+        write_architect_dag_review(root, run, digest)
+    return success(root, APPROVE, run, "--expected-digest", digest)
 
 
 def transition(root, run, state):
@@ -76,6 +78,19 @@ def write_artifact(root, relative, contents):
 
 def markdown_frontmatter(fields):
     return "---\n" + "".join(f"{key}: {value}\n" for key, value in fields.items()) + "---\n"
+
+
+def write_architect_dag_review(
+    root, run, digest, *, fields=None, verdict="APPROVED", body=None,
+):
+    identity = {"review_role": "adversarial-architect", "run_id": run, "dag_digest": digest}
+    identity.update(fields or {})
+    if body is None:
+        body = f"\n## Review Verdict\n\n**Verdict:** {verdict}\n"
+    return write_artifact(
+        named_path(root, run), f"reviews/dag-arch-{digest}.md",
+        markdown_frontmatter(identity) + body,
+    )
 
 
 def write_wave_inputs(root, run, digest, files, test_file=TEST_FILE):

@@ -175,10 +175,10 @@ def dag_shape_errors(dag: dict, state_directory: str = ".state") -> list[str]:
 
 def dag_digest(dag: dict) -> str:
     """Fingerprint the reviewed plan independently of execution metadata."""
-    definition = {
-        key: value for key, value in dag.items()
-        if key not in {"status", "approved_at", "approval_digest"}
-    }
+    metadata = {"status", "approved_at", "approval_digest"}
+    if "run_id" in dag and "approval_protocol" in dag:
+        metadata.add("approval_review")
+    definition = {key: value for key, value in dag.items() if key not in metadata}
     definition["waves"] = [
         {key: value for key, value in wave.items() if key != "status"}
         for wave in dag["waves"]

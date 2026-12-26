@@ -43,14 +43,32 @@ evidence_requirements: {"AC-1":{"protocol":{"type":"test","path":"tests/test_ses
 
 Each item declares exactly `type` (`test` or `observation`) and a normalized checkout-relative `path`. An item ID uses 1–64 lowercase letters, digits, or hyphens and begins with a letter or digit. An observation file can be created during execution. Keep it outside the wave's declared deliverables and selected implementation and base test files, including paths that resolve to the same file. A criterion-specific test may use a file already used in wave quality and still needs its own captured result. The approved plan digest covers the spec bytes, including these requirements.
 
-Have the architect review the selected scope, dependencies, and waves, then record the validator's `digest` with the verdict. Use that exact digest after approval:
+Have `adversarial-architect` review the selected scope, dependencies, and waves for the validator's exact `digest`. Persist the architect's returned review at `.state/runs/<run>/reviews/dag-arch-<digest>.md`, substituting the run ID and reviewed digest. Put the title in frontmatter. The first nonblank body line must be `## Review Verdict`, followed by `**Verdict:** APPROVED` as the next nonblank line. Put findings and summary after the verdict:
+
+```markdown
+---
+id: issue-12-dag-architect-review
+title: Architect review of issue-12 DAG
+status: approved
+created_at: <ISO-8601 UTC>
+review_role: adversarial-architect
+run_id: issue-12
+dag_digest: <reviewed-digest>
+---
+
+## Review Verdict
+
+**Verdict:** APPROVED
+```
+
+Use the digest recorded in the architect's actual approval:
 
 ```bash
 REVIEWED_DIGEST='<digest from the architect’s approval>'
 run_step dag-planner/scripts/approve-dag.py --expected-digest "$REVIEWED_DIGEST"
 ```
 
-The digest covers run identity, selection, selected spec and design content, and plan structure. Changes need fresh review and approval. Named commands use their canonical paths. Supply the run ID consistently and omit alternate file or output paths.
+The named approver reads the canonical review and checks the role, run, digest, and structured verdict. It records the review's checkout-relative path and SHA-256 of its exact bytes in `approval_review`. Preserve that file after sealing. The plan digest covers run identity, selection, selected spec and design content, and plan structure. Changes need fresh review and approval. Named commands use their canonical paths. Supply the run ID consistently and omit alternate file or output paths.
 
 ## Execute and record evidence
 
@@ -66,7 +84,36 @@ run_step state-update/scripts/append-review-log.py --wave 1 --iteration 1 \
   --agent adversarial-pe --severity medium --finding '<actual review finding>'
 ```
 
-Write the wave's changelist at `.state/runs/issue-12/waves/1/changelist.md`. Keep the normal changelist fields and include `run_id`, numeric `wave`, and the approved `dag_digest` in frontmatter. List actual implementation files and all declared deliverables in backticks, such as `` `README.md` `` and `` `docs/session-restoration-handoff.md` ``.
+Assign prose to `writer` and source, infrastructure, or configuration to `coder`. For a mixed wave, assign disjoint paths and sequence dependent edits. Ask each implementer to report added and modified files and the criteria they address. The primary session alone assembles the canonical changelist at `.state/runs/issue-12/waves/1/changelist.md`. Keep the normal changelist fields and include `run_id`, numeric `wave`, and the approved `dag_digest` in frontmatter. List actual implementation files and all declared deliverables in backticks.
+
+### Worked example: a prose-only technical wave
+
+The plan above can deliver a session restoration guide without production code changes. Use an approved `session-guide` spec with a criterion requiring the README to link to the guide and the guide to explain the handoff after session restoration. Approve a corresponding `design-session-guide` design that assigns both paths to wave 1. Then follow the same planning commands and architect approval before starting the wave.
+
+Give `writer` the criterion and ownership of `README.md` and `docs/session-restoration-handoff.md`. Ask for a README link to `docs/session-restoration-handoff.md` and a guide headed `Session restoration handoff` that explains what to recover and how to continue. The writer reports the two changed files and the criterion addressed. The primary session uses that report to list both paths in backticks in the canonical changelist.
+
+Ask `quality` to prepare `tests/test_session_guide.py` for deterministic checks of the README link and its target. For example:
+
+```python
+from pathlib import Path
+
+
+def test_session_guide():
+    checkout = Path(__file__).resolve().parents[1]
+    guide_path = Path("docs/session-restoration-handoff.md")
+    readme = (checkout / "README.md").read_text(encoding="utf-8")
+    guide = (checkout / guide_path).read_text(encoding="utf-8")
+    assert f"]({guide_path.as_posix()})" in readme
+    assert "# Session restoration handoff" in guide.splitlines()
+
+
+if __name__ == "__main__":
+    test_session_guide()
+```
+
+Capture the test and review snapshots with the commands below before quality runs `python3 tests/test_session_guide.py` and reviewers start their checks. Ask `adversarial-reviewer` to verify that the guide meets the prose criterion, and obtain a structured wave review from `adversarial-pe` for named provenance. Register the actual quality result and PE review, then build, validate, and complete the wave with the normal commands below.
+
+### Capture, register, and complete
 
 Prepare the applicable test files, then capture the wave's files separately before quality checks and review begin. Use `--test-file` for every applicable test file. For a review, capture both the role and the numeric iteration. Choose a higher iteration than every published review for that role.
 
@@ -149,6 +196,8 @@ This command reads the saved digest, `dag_status`, wave states, and current evid
 `external_prerequisites` reports the pinned `run_id`, `wave`, and `dag_digest` for each external prerequisite. An `accepted` historical status means the pinned plan and recorded terminal completion matched. Its evidence status is either `current` or `not_current`. An `invalid` historical status leaves the evidence `not_checked` and blocks execution under both policies. Noncurrent or invalid entries include a diagnostic in `reason`. The `require_current_prerequisites` field shows whether a noncurrent prerequisite also blocks eligibility. Resume, handoff generation and activation do not change the source run.
 
 `next_wave` is the lowest eligible pending, blocked, or escalated wave, or `null`. Adding explicit selection flags requests a replan. After a replan, regenerate any handoff that resume identifies as stale. Use a new run ID for a changed plan after execution has started.
+
+Resume also reports `approval_review_status`. `bound` includes the saved `approval_review` path and SHA-256, `not_approved` describes an unsealed plan, and `historical_unbound` identifies a named seal created before review binding. Historical seals remain valid under their original digest and stay unbound on identical retries. For an older unsealed draft, regenerate using its selectors, review the new digest, then run approval. Legacy invocations without a run ID keep the existing approval interface.
 
 ## Legacy runs and migration
 
