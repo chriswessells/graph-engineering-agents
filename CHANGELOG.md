@@ -11,6 +11,10 @@ Dates use UTC.
 
 ## 2026-12-27
 
+### Added
+
+- Added `--force` to the Codex installer for reinstalling all bundled files in project or global mode, including identical copies. Combine it with `--dry-run` to preview the reinstall. [Commit `635e4bd`](https://github.com/chriswessells/graph-engineering-agents/commit/635e4bd8706634fff8051fc1d6c7aff23e331d32)
+
 ### Documentation
 
 - Added an opt-in provider readiness guide for authenticated verification. It explains how to probe the intended session with synthetic input, record sanitized diagnostics, and repeat the probe before clearing an external wait. The live criterion still requires a successful trial and a registered observation. [Issue #26](https://github.com/chriswessells/graph-engineering-agents/issues/26), [PR #28](https://github.com/chriswessells/graph-engineering-agents/pull/28)
