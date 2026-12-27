@@ -6,6 +6,8 @@ import tomllib
 from pathlib import Path
 from runpy import run_path
 
+import pytest
+
 
 def install(repo_root, target, *options):
     return subprocess.run(
@@ -99,11 +101,36 @@ def test_install_updates_existing_bundle_files(repo_root, tmp_path):
     assert (tmp_path / ".agents/skills/graph-orchestrator/SKILL.md").is_file()
 
 
-def test_install_stops_before_writing_on_path_type_conflict(repo_root, tmp_path):
+def test_force_reinstalls_identical_bundle_files(repo_root, tmp_path):
+    relative = Path(".codex/agents/coder.toml")
+    coder_file = tmp_path / relative
+    coder_file.parent.mkdir(parents=True)
+    content = (repo_root / relative).read_bytes()
+    coder_file.write_bytes(content)
+    coder_file.chmod(0o640)
+    original = coder_file.stat()
+
+    preview = install(repo_root, tmp_path, "--force", "--dry-run")
+    assert preview.returncode == 0, preview.stderr
+    assert "Would update .codex/agents/coder.toml" in preview.stdout
+    assert coder_file.stat().st_ino == original.st_ino
+    assert not (tmp_path / ".agents").exists()
+
+    result = install(repo_root, tmp_path, "--force")
+    assert result.returncode == 0, result.stderr
+    assert "Updated .codex/agents/coder.toml" in result.stdout
+    assert coder_file.stat().st_ino != original.st_ino
+    assert coder_file.stat().st_mode == original.st_mode
+    assert coder_file.read_bytes() == content
+    assert (tmp_path / ".agents/skills/graph-orchestrator/SKILL.md").is_file()
+
+
+@pytest.mark.parametrize("options", [(), ("--force",)])
+def test_install_stops_before_writing_on_path_type_conflict(repo_root, tmp_path, options):
     coder_path = tmp_path / ".codex/agents/coder.toml"
     coder_path.mkdir(parents=True)
 
-    result = install(repo_root, tmp_path)
+    result = install(repo_root, tmp_path, *options)
 
     assert result.returncode == 1
     assert ".codex/agents/coder.toml" in result.stderr
@@ -112,14 +139,15 @@ def test_install_stops_before_writing_on_path_type_conflict(repo_root, tmp_path)
     assert not (tmp_path / ".agents").exists()
 
 
-def test_install_rejects_symlinked_destination(repo_root, tmp_path):
+@pytest.mark.parametrize("options", [(), ("--force",)])
+def test_install_rejects_symlinked_destination(repo_root, tmp_path, options):
     target = tmp_path / "target"
     external = tmp_path / "external"
     target.mkdir()
     external.mkdir()
     (target / ".agents").symlink_to(external, target_is_directory=True)
 
-    result = install(repo_root, target)
+    result = install(repo_root, target, *options)
 
     assert result.returncode == 1
     assert ".agents" in result.stderr

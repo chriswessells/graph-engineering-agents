@@ -31,9 +31,10 @@ Global mode copies roles to `~/.codex/agents/` and skills, scripts, and steering
 references to `~/.agents/skills/`. Open a fresh Codex session in the project
 where you want to use `$graph-orchestrator`. Rerun either install command to
 add missing bundle files and overwrite changed bundle files, including local
-edits to those files. The installer skips identical files and rejects symlinks
-and incompatible path types before copying. Use `--dry-run` to preview additions
-and updates.
+edits to those files. By default, the installer skips identical files. Add
+`--force` to either install command to reinstall every bundled file, including
+identical copies. Both modes reject symlinks and incompatible path types
+before copying. Combine `--force` with `--dry-run` to preview a full reinstall.
 
 Try a delegation smoke test:
 

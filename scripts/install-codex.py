@@ -41,6 +41,10 @@ def main() -> None:
         help="Install agents in ~/.codex/agents and skills in ~/.agents/skills",
     )
     parser.add_argument("--dry-run", action="store_true", help="Preview without writing")
+    parser.add_argument(
+        "--force", action="store_true",
+        help="Reinstall bundle files even when their contents are identical",
+    )
     args = parser.parse_args()
 
     repo_root = Path(__file__).resolve().parent.parent
@@ -66,7 +70,7 @@ def main() -> None:
                 conflicts.add(relative)
             elif not destination.exists():
                 changes.append((destination, content, False))
-            elif destination.read_bytes() != content:
+            elif args.force or destination.read_bytes() != content:
                 changes.append((destination, content, True))
 
     if conflicts:
