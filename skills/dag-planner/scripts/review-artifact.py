@@ -5,6 +5,10 @@ import argparse
 import json
 from pathlib import Path
 
+from python_version import require_supported_python
+
+require_supported_python()
+
 from dag_state import StateError
 from run_context import ARTIFACT_REVIEW_ROLES, RunContext
 

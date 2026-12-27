@@ -17,6 +17,18 @@ and verdicts. Use the target checkout as the working root. For a research
 engagement or shared knowledge base, use the directory the user specifies.
 For a focused request, delegate the relevant step without starting a full DAG.
 
+Workflow commands require Python 3.12 or later. In the shell that will run
+them, check the selected interpreter before invoking a command. If it reports
+an older version, set `WORKFLOW_PYTHON` to the absolute path of a supported
+interpreter and check again. Use the same quoted executable when invoking
+workflow scripts and in command handoffs to agents.
+
+```bash
+WORKFLOW_PYTHON="${WORKFLOW_PYTHON:-python3}"
+# If needed, set WORKFLOW_PYTHON='/path/to/python3.12' and check again.
+"$WORKFLOW_PYTHON" --version
+```
+
 For issue-scoped runs, keep the checkout as the artifact root and follow the
 [named-run workflow](../dag-planner/named-runs.md). Carry the same `--run <id>`
 on every workflow command. Give delivery, quality, and review agents the run
@@ -95,8 +107,10 @@ the review.
   `docs/reviews/wave-<n>-pe-<iteration>.md` and, when required,
   `docs/reviews/wave-<n>-arch-<iteration>.md` so the provenance builder can find
   them. Include the actual verdict and acceptance criteria reviewed.
-- To resume a named run, call `generate-dag.py --project-root <path> --run <id>`
-  without selection flags. Inspect `wave_states` for active work and use
+- To resume a named run, call
+  `"$WORKFLOW_PYTHON" "$SKILLS_DIR/dag-planner/scripts/generate-dag.py" --project-root "$CHECKOUT" --run "$RUN_ID"`
+  using the variables from the named-run guide. Omit selection flags. Inspect
+  `wave_states` for active work and use
   `next_wave` to find the next eligible wave. To resume a legacy run, inspect
   the latest specs, designs, DAG, wave status, and review evidence. Preserve
   existing approvals and logs and verify incomplete evidence before advancing.

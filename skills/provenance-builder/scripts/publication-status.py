@@ -6,6 +6,11 @@ import json
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "dag-planner" / "scripts"))
+from python_version import require_supported_python
+
+require_supported_python()
+
 from publication_evidence import publication_status
 from dag_state import project_lock
 from run_context import RunContext, StateError

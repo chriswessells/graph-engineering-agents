@@ -15,6 +15,9 @@ import json
 import sys
 from pathlib import Path
 
+from python_version import require_supported_python
+
+require_supported_python()
 
 from dag_state import StateError, dag_digest, dag_path, project_lock, read_object
 from dag_validation import validate_dag

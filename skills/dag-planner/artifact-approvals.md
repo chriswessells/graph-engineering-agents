@@ -11,7 +11,7 @@ Before generating a new named DAG, collect the specification and design reviews 
 
 ## Capture the review identity
 
-From the target checkout, set the run ID, artifact IDs, and path to the installed DAG planner skill. For a checkout of this repository, the commands are as follows.
+Use the [verified Python 3.12 or later executable](named-runs.md#select-a-python-interpreter) in `WORKFLOW_PYTHON`. From the target checkout, set the run ID, artifact IDs, and path to the installed DAG planner skill. For a checkout of this repository, the commands are as follows.
 
 ```bash
 CHECKOUT="$PWD"
@@ -20,9 +20,9 @@ RUN_ID=issue-12
 SPEC_ID=session-guide
 DESIGN_ID=design-session-guide
 
-python3 "$DAG_SKILL/scripts/review-artifact.py" \
+"$WORKFLOW_PYTHON" "$DAG_SKILL/scripts/review-artifact.py" \
   --project-root "$CHECKOUT" --run "$RUN_ID" --kind spec --artifact-id "$SPEC_ID"
-python3 "$DAG_SKILL/scripts/review-artifact.py" \
+"$WORKFLOW_PYTHON" "$DAG_SKILL/scripts/review-artifact.py" \
   --project-root "$CHECKOUT" --run "$RUN_ID" --kind design --artifact-id "$DESIGN_ID"
 ```
 

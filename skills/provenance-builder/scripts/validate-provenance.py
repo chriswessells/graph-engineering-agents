@@ -13,6 +13,11 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "dag-planner" / "scripts"))
+from python_version import require_supported_python
+
+require_supported_python()
+
 from named_provenance import read_legacy_markdown, read_legacy_test_results, validate_named_provenance
 from dag_state import project_lock
 from run_context import RunContext, StateError, protect_legacy_override

@@ -12,6 +12,10 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+from python_version import require_supported_python
+
+require_supported_python()
+
 from dag_state import (
     StateError, atomic_write, dag_digest, dag_output_path, dag_path, dag_shape_errors, has_approval,
     progressed_waves, project_lock,
