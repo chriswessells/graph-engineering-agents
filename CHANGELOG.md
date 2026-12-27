@@ -17,7 +17,7 @@ Dates use UTC.
 
 ### Fixed
 
-- Named workflow commands report the Python 3.12 minimum, the detected version, and the executable before loading workflow modules. The installed instructions show how to select and verify a supported interpreter. [Issue #29](https://github.com/chriswessells/graph-engineering-agents/issues/29)
+- Named workflow commands report the Python 3.12 minimum, the detected version, and the executable before loading workflow modules. The installed instructions show how to select and verify a supported interpreter. [Issue #29](https://github.com/chriswessells/graph-engineering-agents/issues/29), [PR #30](https://github.com/chriswessells/graph-engineering-agents/pull/30)
 
 ### Documentation
 
