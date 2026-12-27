@@ -15,6 +15,7 @@ Dates use UTC.
 
 - Added an opt-in provider readiness guide for authenticated verification. It explains how to probe the intended session with synthetic input, record sanitized diagnostics, and repeat the probe before clearing an external wait. The live criterion still requires a successful trial and a registered observation. [Issue #26](https://github.com/chriswessells/graph-engineering-agents/issues/26), [PR #28](https://github.com/chriswessells/graph-engineering-agents/pull/28)
 - Clarified that read-only reviewers return their complete verdict and capture identity. The Codex parent stages and registers the verbatim review for both wave reviews and criterion observations. [Issue #27](https://github.com/chriswessells/graph-engineering-agents/issues/27), [PR #28](https://github.com/chriswessells/graph-engineering-agents/pull/28)
+- Added repository and orchestration instructions requiring a changelog entry for each completed change, with an assigned owner and a pull request, code review, or implementation commit reference when available. [Commit `f182a40`](https://github.com/chriswessells/graph-engineering-agents/commit/f182a40eefc73343cc68e0ad138e6a4d450f0c01)
 
 ## 2026-12-26
 
