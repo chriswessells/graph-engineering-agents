@@ -22,7 +22,10 @@ For issue-scoped runs, keep the checkout as the artifact root and follow the
 on every workflow command. Give delivery, quality, and review agents the run
 ID, approved DAG digest, and wave number. Give each implementer assigned paths
 and ask for changed paths and acceptance-criteria coverage in its handoff.
-Give quality and review agents their own capture and staged report path.
+Give quality its capture and staged test report path. Give each read-only
+reviewer its own capture and ask for the captured identity and complete
+structured review in the response. The primary session stages and registers
+the review.
 
 ## Technical workflow
 
@@ -72,10 +75,17 @@ Give quality and review agents their own capture and staged report path.
   declared deliverables and implementation files. Prepare the applicable
   tests, then use `record-evidence.py` to capture the wave and test files before
   each quality check and review. For review captures, set the role and the next
-  iteration before the review starts. Have agents include the captured `run_id`, `dag_digest`,
-  `wave`, and `snapshot_id` in staged reports, plus the captured role and
-  iteration in review frontmatter. Register the actual quality and review
-  reports separately before building provenance.
+  iteration before the review starts. The quality agent stages the actual
+  test report with its capture identity. For a wave review, verify the
+  returned identity against the capture and copy `run_id`, `dag_digest`, `wave`,
+  `snapshot_id`, `review_role`, and `review_iteration` into the Markdown
+  frontmatter. Preserve the full reviewer-written body, including the verdict
+  and findings, verbatim. Stage the review at a temporary checkout-relative
+  path outside `.state/` and `.git/`. Use the same handoff for a separate
+  criterion-observation review, with the
+  [item capture fields](../provenance-builder/SKILL.md#capture-and-register-criterion-evidence)
+  and its attempt number. Register the actual quality and review reports
+  separately before building provenance.
 - To refresh a completed named wave or verify older unregistered named evidence,
   capture the current files, rerun checks and review, register the new reports,
   then rebuild and validate. Keep the historical completion status in place.

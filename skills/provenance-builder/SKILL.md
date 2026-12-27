@@ -55,21 +55,23 @@ cd "$CHECKOUT"
 stage="$(mktemp -d .graph-reports.XXXXXX)"
 ```
 
-Give each agent its separate capture and report path under `"$stage"`.
-Registration accepts checkout-relative report paths inside the checkout and
-outside `.state/` and `.git/`. This includes the restriction on noncanonical
-paths inside `.state/`.
-If a staging path is rejected, use the temporary directory and pass the report's
-new checkout-relative path.
+Give quality its capture and the staged JSON report path under `"$stage"`.
+Give each read-only reviewer its separate capture and ask it to return the
+capture identity and complete structured review in its response. The parent
+stages the review. Registration accepts checkout-relative report paths inside
+the checkout and outside `.state/` and `.git/`. If a staging path is rejected,
+use the temporary directory and pass the new checkout-relative path.
 
-The quality JSON and review Markdown frontmatter both carry the returned
-`run_id`, numeric `wave`, `dag_digest`, and `snapshot_id`. Quality JSON also
-carries the actual `result` and `test_files`. Review frontmatter also carries
-`review_role` and numeric `review_iteration`. Start the prose review body with
-`## Review Verdict`, followed by `**Verdict:** APPROVED` or
-`**Verdict:** NEEDS_REVISION` as the next nonblank line, matching the actual
-verdict. Set the snapshot variables from the corresponding capture outputs and
-register the reports separately.
+The quality agent includes `run_id`, numeric `wave`, `dag_digest`, and
+`snapshot_id` from its capture, plus the actual `result` and `test_files`.
+For each review, the parent checks the returned identity and copies
+`run_id`, numeric `wave`, `dag_digest`, `snapshot_id`, `review_role`, and
+numeric `review_iteration` from the corresponding capture into the Markdown
+frontmatter. The parent copies the whole reviewer-written body verbatim after
+the frontmatter. Ask the prose reviewer to start the body with
+`## Review Verdict`, followed by its actual `**Verdict:** APPROVED` or
+`**Verdict:** NEEDS_REVISION` as the next nonblank line. Set the snapshot
+variables from the corresponding captures and register the reports separately.
 
 ```bash
 python3 "$SKILL_DIR/scripts/record-evidence.py" \
@@ -117,14 +119,19 @@ python3 "$SKILL_DIR/scripts/record-evidence.py" \
 ```
 
 Use the same [temporary report staging procedure](#stage-reports) for criterion
-reports. Copy the capture's
-`run_id`, numeric `wave`, `dag_digest`, `criterion_id`, `item_id`, `evidence_type`,
-`artifact_path`, numeric `attempt`, and `snapshot_id` into the report. The test
-report is JSON and includes the actual `result` (`pass` or `fail`). The observation
-review is Markdown. Its frontmatter also includes the captured `review_role`,
-and its body uses the structured review verdict. Keep the staged review separate
-from the declared observation artifact. For example, an approved observation
-can describe an incomplete before-and-after trial and explain what was missing.
+reports. The criterion test agent stages JSON with the capture's `run_id`,
+numeric `wave`, `dag_digest`, `criterion_id`, `item_id`, `evidence_type`,
+`artifact_path`, numeric `attempt`, and `snapshot_id`, plus the actual
+`result` (`pass` or `fail`).
+
+Give the read-only observation reviewer the captured artifact and its
+identity. Ask for that identity and the complete structured review in the
+response. The parent checks the identity against the capture, copies the item
+fields listed above and captured `review_role` into Markdown frontmatter, and
+preserves the returned review body verbatim. Use the capture's `attempt`
+for this item review. Keep the staged review separate from the declared
+observation artifact. An approved observation can document an incomplete trial
+when the criterion calls for documenting the trial's outcome.
 
 Set the snapshot variables to the corresponding capture IDs and register the
 staged reports:

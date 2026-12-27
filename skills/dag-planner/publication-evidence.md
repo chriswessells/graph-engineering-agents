@@ -59,7 +59,7 @@ run_step provenance-builder/scripts/record-evidence.py --wave 1 \
   --review-role pe
 ```
 
-Give the reviewer the captured observation and identity. The separate Markdown review carries the capture's `run_id`, `dag_digest`, `wave`, `criterion_id`, `item_id`, `evidence_type`, `artifact_path`, `attempt`, `snapshot_id`, and `review_role` in frontmatter. It records the actual structured verdict. For a successful review, use this verdict section.
+Give the read-only reviewer the captured observation and identity. Ask the reviewer to return that identity and the full structured review in its response. The parent verifies the returned identity against the capture and copies the capture's `run_id`, `dag_digest`, `wave`, `criterion_id`, `item_id`, `evidence_type`, `artifact_path`, `attempt`, `snapshot_id`, and `review_role` into the separate Markdown review's frontmatter. The parent copies the complete reviewer-written body verbatim after the frontmatter. A successful review opens with this verdict section.
 
 ```markdown
 ## Review Verdict
@@ -67,7 +67,7 @@ Give the reviewer the captured observation and identity. The separate Markdown r
 **Verdict:** APPROVED
 ```
 
-Stage the review at `$stage/first-session-review.md`, set `FIRST_SESSION_SNAPSHOT` from the capture, and register the returned report.
+The parent stages the separate review at `$stage/first-session-review.md`, sets `FIRST_SESSION_SNAPSHOT` from the capture, and registers the report.
 
 ```bash
 run_step provenance-builder/scripts/record-evidence.py --wave 1 \

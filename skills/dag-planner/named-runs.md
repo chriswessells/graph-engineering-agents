@@ -135,7 +135,7 @@ cd "$CHECKOUT"
 stage="$(mktemp -d .graph-reports.XXXXXX)"
 ```
 
-Give each agent its capture output and its own report path under `"$stage"`. The examples below use `quality.json`, `pe.md`, and `prose.md`. Registration requires checkout-relative paths inside the checkout and outside `.state/` and `.git/`. If registration rejects a report path, copy the staged report into the temporary directory and pass the new checkout-relative path. Use the fields returned by the appropriate capture. Record `pass` only after a passing quality verdict.
+Give the quality agent its capture output and the staged test report path `$stage/quality.json`. Give each read-only reviewer its own capture output and ask it to return the capture identity and the full structured review in its response. The parent stages the returned reviews at `$stage/pe.md` and `$stage/prose.md`. Registration requires checkout-relative paths inside the checkout and outside `.state/` and `.git/`. If registration rejects a report path, copy the report into the temporary directory and pass the new checkout-relative path. Record `pass` only after a passing quality verdict.
 
 ```json
 {
@@ -148,7 +148,7 @@ Give each agent its capture output and its own report path under `"$stage"`. The
 }
 ```
 
-In each staged Markdown review, include `run_id`, numeric `wave`, `dag_digest`, `snapshot_id`, `review_role`, and numeric `review_iteration` in the frontmatter. Use the review's own snapshot ID. Start the prose review body with `## Review Verdict`, followed by `**Verdict:** APPROVED` or `**Verdict:** NEEDS_REVISION` as the next nonblank line, according to the reviewer's actual verdict. Address blocking prose findings in the review loop.
+The parent checks the identity returned by each reviewer against its capture. In each staged Markdown review, the parent copies `run_id`, numeric `wave`, `dag_digest`, `snapshot_id`, `review_role`, and numeric `review_iteration` from the capture into the frontmatter. The parent then copies the reviewer-written body verbatim, including verdict and findings. Ask the prose reviewer to start that body with `## Review Verdict`, followed by its actual `**Verdict:** APPROVED` or `**Verdict:** NEEDS_REVISION` as the next nonblank line. Address blocking prose findings in the review loop.
 
 After the checks finish, set the snapshot variables from their respective capture outputs and register each report:
 
@@ -165,7 +165,7 @@ run_step provenance-builder/scripts/record-evidence.py --wave 1 \
 
 Registration verifies the captured file set and contents, then publishes `test-results.json` under `.state/runs/issue-12/waves/1/` and `wave-1-pe-1.md` and `wave-1-prose-1.md` under `.state/runs/issue-12/reviews/`. Keep covered files stable while agents check them. If registration reports changed paths, capture the current files and rerun the affected checks before recording fresh evidence. Prose review evidence is supplemental. Wave completion requires registered PE or architect approval, including for a documentation-only wave. The latest review iteration for each technical role determines its approval evidence.
 
-If a spec declares criterion-specific items, [capture and register each item](../provenance-builder/SKILL.md#capture-and-register-criterion-evidence) in addition to the base wave evidence. Address it by full criterion ID (`session-guide/AC-5`) and item ID (`before-after`). An approved observation can document deviations or incomplete trials. Its review is maintained separately from the observation artifact. Missing, stale, or unsuccessful item evidence appears against its own criterion in live validation, including when validating previously saved provenance without rebuilding.
+If a spec declares criterion-specific items, [capture and register each item](../provenance-builder/SKILL.md#capture-and-register-criterion-evidence) in addition to the base wave evidence. Address it by full criterion ID (`session-guide/AC-5`) and item ID (`before-after`). An approved observation can document deviations or an incomplete trial when the criterion calls for documenting that outcome. For observation reviews, the parent stages and registers the returned review separately from the observation artifact, using the item's capture identity and attempt number. Missing, stale, or unsuccessful item evidence appears against its own criterion in live validation, including when validating previously saved provenance without rebuilding.
 
 Build the run's provenance and validate the active wave before recording completion:
 
@@ -232,6 +232,8 @@ run_step state-update/scripts/update-wave-status.py --wave 1 --status active \
 ```
 
 The status command applies the existing readiness checks and records resolution when activation succeeds. Activation of a waiting wave requires this acknowledgement. Ordinary retryable blockers, including older records without a blocker type, can resume through the existing activation command when ready.
+
+See the [provider readiness example](provider-readiness.md) for an authenticated wave that repeats a capability probe before clearing the wait.
 
 ## Legacy runs and migration
 
