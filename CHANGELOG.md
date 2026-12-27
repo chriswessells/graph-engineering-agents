@@ -1,4 +1,52 @@
+---
+id: changelog
+title: Changelog
+status: complete
+created_at: 2026-08-16T19:39:50Z
+---
+
 # Changelog
+
+Dates use UTC.
+
+## 2026-12-27
+
+### Documentation
+
+- Added an opt-in provider readiness guide for authenticated verification. It explains how to probe the intended session with synthetic input, record sanitized diagnostics, and repeat the probe before clearing an external wait. The live criterion still requires a successful trial and a registered observation. [Issue #26](https://github.com/chriswessells/graph-engineering-agents/issues/26), [PR #28](https://github.com/chriswessells/graph-engineering-agents/pull/28)
+- Clarified that read-only reviewers return their complete verdict and capture identity. The Codex parent stages and registers the verbatim review for both wave reviews and criterion observations. [Issue #27](https://github.com/chriswessells/graph-engineering-agents/issues/27), [PR #28](https://github.com/chriswessells/graph-engineering-agents/pull/28)
+
+## 2026-12-26
+
+### Added
+
+- Named runs can declare issue-specific specs, designs, and checkout-relative deliverables, including documentation. Each run has its own DAG, wave state, reviews, and provenance. Cross-run prerequisites pin a verified completed wave. Invocations without `--run` continue to use checkout-wide state. [Issue #6](https://github.com/chriswessells/graph-engineering-agents/issues/6), [PR #7](https://github.com/chriswessells/graph-engineering-agents/pull/7)
+- Named-run resume reports `run_status` separately from DAG approval status. Completion requires verified terminal records and current provenance. Wave handoffs list local dependencies and pinned external prerequisites separately. [Issue #9](https://github.com/chriswessells/graph-engineering-agents/issues/9), [PR #10](https://github.com/chriswessells/graph-engineering-agents/pull/10)
+- Acceptance criteria can require their own captured test results and reviewed observations in addition to shared wave evidence. Missing or stale items leave the affected criterion incomplete during live validation. [Issue #12](https://github.com/chriswessells/graph-engineering-agents/issues/12), [PR #13](https://github.com/chriswessells/graph-engineering-agents/pull/13)
+- Resume and wave handoffs show current evidence for each pinned prerequisite. Historical verified completion remains the default eligibility check. Plans can require current evidence with `--require-current-prerequisites`. [Issue #14](https://github.com/chriswessells/graph-engineering-agents/issues/14), [PR #15](https://github.com/chriswessells/graph-engineering-agents/pull/15)
+- Named waves can record an external wait with its outstanding action. Resume skips the waiting wave and keeps independent waves eligible. An operator acknowledges resolution with `--resolve-blocker` when reactivating the wave. [Issue #19](https://github.com/chriswessells/graph-engineering-agents/issues/19), [PR #20](https://github.com/chriswessells/graph-engineering-agents/pull/20)
+- Named waves accept supplemental, content-bound prose reviews. The guide shows how to stage reports within the checkout outside `.state/` and `.git/`. Completion still requires a technical approval. [Issue #22](https://github.com/chriswessells/graph-engineering-agents/issues/22), [PR #23](https://github.com/chriswessells/graph-engineering-agents/pull/23)
+- Named criterion observations can record publication to a separate Git remote, including the reviewed URL and exact revision. Separately verified refreshes report whether evidence is unchecked, current, changed, or unavailable. Default validation stays offline and refreshes preserve recorded completion. [Issue #24](https://github.com/chriswessells/graph-engineering-agents/issues/24), [PR #25](https://github.com/chriswessells/graph-engineering-agents/pull/25)
+
+### Changed
+
+- Rerunning the Codex installer updates changed bundle files in both project and global installs. It skips identical files, preserves file permissions on replacement, and previews changes with `--dry-run`. Updates overwrite local edits to installed bundle files. [PR #5](https://github.com/chriswessells/graph-engineering-agents/pull/5)
+- Prose-only technical waves go to the writer. Mixed waves split ownership by deliverable, and the primary session assembles the canonical changelist from implementer handoffs. [Issue #17](https://github.com/chriswessells/graph-engineering-agents/issues/17), [PR #18](https://github.com/chriswessells/graph-engineering-agents/pull/18)
+
+### Fixed
+
+- Provenance counts only an exact `APPROVED` value in the structured verdict field. Quoted approvals, ambiguous verdicts, and missing verdicts no longer supply approval evidence. [Issue #1](https://github.com/chriswessells/graph-engineering-agents/issues/1), [PR #2](https://github.com/chriswessells/graph-engineering-agents/pull/2)
+- Wave initiation and activation require an approved DAG and completed prerequisites. Approval is tied to the reviewed DAG digest, and activation rejects stale handoffs until regenerated. [Issue #3](https://github.com/chriswessells/graph-engineering-agents/issues/3), [PR #4](https://github.com/chriswessells/graph-engineering-agents/pull/4)
+- Named wave test and review registrations bind to captured file contents. Validation detects edits at the same path, even after rebuilding provenance. Completed waves can refresh evidence while preserving earlier records and the completion timestamp. [Issue #8](https://github.com/chriswessells/graph-engineering-agents/issues/8), [PR #11](https://github.com/chriswessells/graph-engineering-agents/pull/11)
+- Sealing a new named DAG requires the architect's structured approval for that run and digest. The seal binds the exact review artifact and preserves earlier seals under their original rules. [Issue #16](https://github.com/chriswessells/graph-engineering-agents/issues/16), [PR #18](https://github.com/chriswessells/graph-engineering-agents/pull/18)
+- New named plans require the spec reviewer's approval and both engineering and architecture approvals for each design. Plans bind those reviews to the artifact versions that were approved and preserve historical seals. [Issue #21](https://github.com/chriswessells/graph-engineering-agents/issues/21), [PR #23](https://github.com/chriswessells/graph-engineering-agents/pull/23)
+
+## 2026-12-25
+
+### Added
+
+- Added Codex support alongside Kiro, including seven custom roles, the `$graph-orchestrator` skill, and a project installer. [Commit `b110a3e`](https://github.com/chriswessells/graph-engineering-agents/commit/b110a3efe7e20ee48d21eb73823e608cf6778171)
+- Added user-wide Codex installation with `scripts/install-codex.py --global`. It installs roles in `~/.codex/agents` and skills in `~/.agents/skills`. [Commit `d95b16a`](https://github.com/chriswessells/graph-engineering-agents/commit/d95b16ab5c7e542913256d16ab0dd240368fdd6d)
 
 ## 2026-08-16
 
