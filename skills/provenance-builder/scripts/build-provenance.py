@@ -12,6 +12,11 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "dag-planner" / "scripts"))
+from python_version import require_supported_python
+
+require_supported_python()
+
 from named_provenance import (
     build_named_provenance,
     has_approved_verdict,

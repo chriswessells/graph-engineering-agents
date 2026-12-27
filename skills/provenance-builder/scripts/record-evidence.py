@@ -6,6 +6,11 @@ import json
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "dag-planner" / "scripts"))
+from python_version import require_supported_python
+
+require_supported_python()
+
 from named_evidence import WAVE_REVIEW_ROLES, capture_snapshot, register_report
 from dag_state import project_lock
 from criterion_evidence import capture_item, register_item

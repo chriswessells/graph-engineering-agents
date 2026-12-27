@@ -9,6 +9,18 @@ created_at: 2026-12-26T00:00:00Z
 
 Use a named run for each issue when a checkout holds work from several issues. The checkout remains the artifact root for specs, designs, deliverables, and tests. Choose a run ID of 1–64 lowercase letters, digits, or hyphens, beginning with a letter or digit.
 
+## Select a Python interpreter
+
+Named workflow commands require Python 3.12 or later. Check the interpreter in
+the same shell that will run the commands. If it reports an older version, set
+`WORKFLOW_PYTHON` to the absolute path of a supported interpreter and check again.
+
+```bash
+WORKFLOW_PYTHON="${WORKFLOW_PYTHON:-python3}"
+# If needed, set WORKFLOW_PYTHON='/path/to/python3.12' and check again.
+"$WORKFLOW_PYTHON" --version
+```
+
 ## Plan and approve
 
 From the checkout, set `SKILLS_DIR` to the directory that contains the installed `dag-planner`, `wave-coordinator`, `state-update`, and `provenance-builder` skills. In this repository, use `$PWD/skills`. For a new run, [record the approvals for the selected spec and design versions](artifact-approvals.md) before generating the DAG.
@@ -21,7 +33,7 @@ RUN_ID=issue-12
 run_step() {
   local script_path="$1"
   shift
-  python3 "$SKILLS_DIR/$script_path" --project-root "$CHECKOUT" --run "$RUN_ID" "$@"
+  "$WORKFLOW_PYTHON" "$SKILLS_DIR/$script_path" --project-root "$CHECKOUT" --run "$RUN_ID" "$@"
 }
 
 run_step dag-planner/scripts/generate-dag.py \
@@ -111,7 +123,7 @@ if __name__ == "__main__":
     test_session_guide()
 ```
 
-Capture the test and review snapshots with the commands below before quality runs `python3 tests/test_session_guide.py` and reviewers start their checks. Ask `adversarial-reviewer` to verify that the guide meets the prose criterion and obtain a separate structured wave review from `adversarial-pe` for named provenance. Register the actual quality, prose, and PE reports, then build, validate, and complete the wave with the normal commands below. A mixed wave uses the same separate captures and reports alongside any other reviews its changes require.
+Capture the test and review snapshots with the commands below before quality runs `"$WORKFLOW_PYTHON" tests/test_session_guide.py` and reviewers start their checks. Ask `adversarial-reviewer` to verify that the guide meets the prose criterion and obtain a separate structured wave review from `adversarial-pe` for named provenance. Register the actual quality, prose, and PE reports, then build, validate, and complete the wave with the normal commands below. A mixed wave uses the same separate captures and reports alongside any other reviews its changes require.
 
 ### Capture, register, and complete
 

@@ -6,6 +6,10 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
+from python_version import require_supported_python
+
+require_supported_python()
+
 from dag_state import (
     StateError,
     atomic_write,
