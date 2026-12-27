@@ -56,6 +56,16 @@ python3 -m pytest tests/ -v
 - Review loops cap at 5 iterations then escalate to human
 - Provenance is machine-verifiable: acceptance criteria → spec → design → code → test → review
 
+## Changelog
+
+Update [CHANGELOG.md](CHANGELOG.md) for every completed change before handing
+it back. Summarize the outcome under the appropriate UTC date and include the
+associated pull request, code review, or implementation commit reference. If
+the reference becomes available during publication, add it before closing
+out that work. For delegated changes, the primary agent assigns one owner
+for the entry and verifies it at completion. Follow the
+[shared changelog convention](steering/project-conventions.md#changelog-convention).
+
 ## Agent Architecture
 
 | Agent | Role |

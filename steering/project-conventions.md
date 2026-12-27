@@ -138,3 +138,24 @@ Brief description of what was implemented and why.
 ```
 
 This file is the primary handoff mechanism between agents within a wave.
+
+## Changelog Convention
+
+For projects that maintain a changelog, update it for each completed change.
+Summarize the outcome in the existing format. Link the pull request when
+available, or use a stable code review reference or the implementation commit
+SHA. Include related issue links when available. Use one entry per distinct
+change and update it as references become available.
+
+For delegated work, the primary session assigns one changelog owner for the
+change, coordinates edits when waves share the file, and checks the entry
+before handing back the work. When a wave covers the changelog, list it in the
+wave changelist and capture the updated file before quality checks and review.
+If a later reference changes captured contents, refresh affected evidence
+using the normal workflow.
+
+If work ends locally before a review or commit exists, record the summary at
+handoff and add the reference during the next authorized review or publication
+step. When the first available reference is the implementation commit SHA,
+record it in a follow-up changelog commit if authorized. Updating references
+belongs to the original entry.
